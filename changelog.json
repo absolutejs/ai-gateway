@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Correct the BUSL additional use grant to cover competing hosted AI gateways and provider spend management services while allowing ordinary application use."
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.1.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Admit one stored, pinned OpenAI text response per Billing permit and verify final usage before returning output.",
 					"symbols": [

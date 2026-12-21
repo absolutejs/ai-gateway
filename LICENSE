@@ -23,13 +23,10 @@ any of the following:
 
 1. **Offering a Competing Service.** You may not offer the Licensed Work, or
    any derivative or substantial portion of it, to third parties as a hosted or
-   managed metering, rating, or usage-based-billing service that competes with
-   hosted SaaS-billing offerings (including, but not limited to, Metronome,
-   Orb, Lago, Stripe Billing, m3ter, Chargebee, Recurly, Maxio, Zuora, Sage
-   Intacct Subscriptions, OctaneAI Billing, Togai, or any similar hosted
-   offering whose primary value to its users is metering, rating, and invoicing
-   usage-based products). This includes any product whose primary value to its
-   users is the functionality the Licensed Work provides.
+   managed service whose primary value is a competing AI gateway or provider
+   spend management service. This includes services primarily sold to route
+   AI requests, enforce provider spending limits, or reconcile provider usage
+   on behalf of third parties.
 
 2. **Resale or Redistribution as a Standalone Product.** You may not sell,
    license, or distribute the Licensed Work, or any derivative or fork of it,
@@ -54,13 +51,12 @@ any of the following:
 
 For clarity, the following uses are expressly permitted:
 
-- Using the Licensed Work to compute invoices for your own customers, internal
-  cost dashboards, finance reports, or SaaS products (whether commercial or
-  non-commercial), so long as the Licensed Work itself is not the primary
-  product you are selling.
-- Using the Licensed Work as a dependency in commercial software you build and
-  sell, as long as the software is not itself a competing hosted billing
-  service of the kind described in clause 1.
+- Using the Licensed Work to build and operate your own applications,
+  websites, internal tools, or SaaS products, including managing the cost
+  of AI features for your users.
+- Using the Licensed Work as a dependency in commercial software you build
+  and sell, as long as the software is not itself a competing service of
+  the kind described in clause 1.
 - Providing consulting, development, or professional services to clients using
   the Licensed Work, subject to clause 4.
 - Forking and modifying the Licensed Work for your own internal use, provided
