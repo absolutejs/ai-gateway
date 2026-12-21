@@ -1,0 +1,72 @@
+import { request } from "node:https";
+
+export type Transport = (
+  path: string,
+  headers: Record<string, string>,
+  body?: string,
+) => Promise<unknown>;
+
+// No redirects, SDK retries, pooled socket retries or host-supplied URLs.
+export const transport =
+  (connect: typeof request): Transport =>
+  (path, headers, body) =>
+    new Promise((resolve, reject) => {
+      const fail = () => reject(new Error("Gateway transport unavailable"));
+      const req = connect(
+        {
+          hostname: "api.openai.com",
+          port: 443,
+          path,
+          method: body === undefined ? "GET" : "POST",
+          agent: false,
+          rejectUnauthorized: true,
+          headers: {
+            ...headers,
+            ...(body === undefined
+              ? {}
+              : {
+                  "Content-Type": "application/json",
+                  "Content-Length": String(Buffer.byteLength(body)),
+                }),
+          },
+          signal: AbortSignal.timeout(60_000),
+          maxHeaderSize: 16384,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          res.on("error", fail).on("aborted", fail);
+          if (
+            res.statusCode !== 200 ||
+            res.headers["content-encoding"] ||
+            !/^application\/json(?:;|$)/i.test(
+              res.headers["content-type"] ?? "",
+            )
+          ) {
+            res.destroy();
+            fail();
+            return;
+          }
+          res.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > 4 * 1024 * 1024) {
+              res.destroy();
+              fail();
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on("end", () => {
+            try {
+              if (!res.complete) return fail();
+              resolve(JSON.parse(Buffer.concat(chunks).toString()));
+            } catch {
+              fail();
+            }
+          });
+        },
+      );
+      req.on("error", fail);
+      req.end(body);
+    });
+export const send = transport(request);

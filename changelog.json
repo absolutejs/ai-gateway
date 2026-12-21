@@ -1,0 +1,20 @@
+{
+	"contract": 1,
+	"name": "@absolutejs/ai-gateway",
+	"releases": [
+		{
+			"changes": [
+				{
+					"kind": "added",
+					"summary": "Admit one stored, pinned OpenAI text response per Billing permit and verify final usage before returning output.",
+					"symbols": [
+						"createAIGateway",
+						"gatewaySchemaSql"
+					]
+				}
+			],
+			"date": "2026-12-21",
+			"version": "0.1.0"
+		}
+	]
+}
