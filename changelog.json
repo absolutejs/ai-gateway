@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Handle concurrent retries across job and authorization constraints while rejecting mismatched grants",
+					"symbols": [
+						"createMediaGateway"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.6.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Supervise durable image and video generation with bounded host adapters and independent settlement",
 					"symbols": [

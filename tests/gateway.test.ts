@@ -1224,10 +1224,10 @@ test("media claims survive restart and race, verified charges survive lost outpu
   });
   const g = createMediaGateway(o),
     a = grant("a");
-  expect((await Promise.all([g.enqueue(a), g.enqueue(a)])).sort()).toEqual([
-    false,
-    true,
-  ]);
+  const winners = await Promise.all(
+    Array.from({ length: 24 }, () => g.enqueue(a)),
+  );
+  expect(winners.filter(Boolean)).toHaveLength(1);
   await expect(g.enqueue({ ...a, maximumMicros: 30 })).rejects.toThrow();
   await expect(
     g.enqueue({ ...grant("b"), authorizationId: "a" }),

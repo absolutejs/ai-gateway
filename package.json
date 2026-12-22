@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/ai-gateway",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Budgeted OpenAI text, embeddings and Voyage reranking for Bun with PostgreSQL receipts and Billing reconciliation",
   "license": "BUSL-1.1",
   "absolutejs": {

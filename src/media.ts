@@ -240,7 +240,7 @@ export function createMediaGateway({
       const inserted = await sql.query(
         "INSERT INTO " +
           table +
-          "(k,owner,grant_id,data) VALUES($1,$2,$3,$4::text::jsonb) ON CONFLICT(k) DO NOTHING RETURNING k",
+          "(k,owner,grant_id,data) VALUES($1,$2,$3,$4::text::jsonb) ON CONFLICT DO NOTHING RETURNING k",
         [
           key(jobId),
           digest([scope, account, route]),
