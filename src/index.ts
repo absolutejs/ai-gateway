@@ -42,3 +42,4 @@ export type {
 export { transcriptionBudgetScope } from "./transcription";
 export const createTranscriptionGateway = (options: TranscriptionOptions) =>
   buildTranscriptionGateway(options, send);
+export * from "./media";

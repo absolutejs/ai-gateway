@@ -6,6 +6,21 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Supervise durable image and video generation with bounded host adapters and independent settlement",
+					"symbols": [
+						"createMediaGateway",
+						"mediaBudgetScope",
+						"mediaInputKey"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.6.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Admit bounded uploads and Voice turns with duration evidence, durable claims and reviewed recovery.",
 					"symbols": [
 						"createTranscriptionGateway",

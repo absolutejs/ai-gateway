@@ -1145,3 +1145,130 @@ test("61 seconds, one completed chunk, one missing receipt, reviewed continuatio
   ]);
   expect(state.calls).toBe(3);
 });
+
+import {
+  createMediaGateway,
+  mediaBudgetScope,
+  mediaInputKey,
+  type MediaOptions,
+} from "../src/media";
+import { createHash as mediaSha } from "node:crypto";
+test("media claims survive restart and race, verified charges survive lost outputs", async () => {
+  const tenant = "media1",
+    kind = "image",
+    period = "p";
+  const scope = mediaBudgetScope(tenant, kind);
+  await createProviderBudget(client, "billing_spend").configure({
+    scope,
+    period,
+    maxRequests: 10,
+    maxMicros: 500,
+  });
+  const bytes = Buffer.from("fixture"),
+    inputHash = mediaSha("sha256").update(bytes).digest("hex");
+  const files = new Map([[mediaInputKey(tenant, kind, inputHash), bytes]]);
+  let saves = 0,
+    creates = 0,
+    cancels = 0;
+  const o: MediaOptions = {
+    client,
+    tenant,
+    kind,
+    account: "fixture",
+    route: "bounded",
+    storage: {
+      async load(k) {
+        return files.get(k)!;
+      },
+      async save(k, b) {
+        if (++saves === 1) throw Error("lost");
+        files.set(k, Buffer.from(b));
+      },
+    },
+    adapter: {
+      async authorize(r) {
+        return r.model === "pinned";
+      },
+      async submit(r) {
+        creates++;
+        if (r.jobId === "lost") throw Error("unknown");
+        return { requestDigest: r.requestDigest, providerId: r.jobId };
+      },
+      async lookup(r, t) {
+        return {
+          ...t,
+          providerId: r.jobId === "wrong" ? "foreign" : t.providerId,
+          status: r.jobId === "cancel" ? "canceled" : "succeeded",
+          evidence: "lookup",
+          outputHash: inputHash,
+          actualMicros: 7,
+        };
+      },
+      async cancel() {
+        cancels++;
+        throw Error("lost cancel response");
+      },
+      async download() {
+        return bytes;
+      },
+    },
+  };
+  const grant = (jobId: string) => ({
+    jobId,
+    inputHash,
+    period,
+    authorizationId: jobId,
+    model: "pinned",
+    deadline: Date.now() + 60000,
+    maximumMicros: 20,
+  });
+  const g = createMediaGateway(o),
+    a = grant("a");
+  expect((await Promise.all([g.enqueue(a), g.enqueue(a)])).sort()).toEqual([
+    false,
+    true,
+  ]);
+  await expect(g.enqueue({ ...a, maximumMicros: 30 })).rejects.toThrow();
+  await expect(
+    g.enqueue({ ...grant("b"), authorizationId: "a" }),
+  ).rejects.toThrow();
+  await expect(g.enqueue({ ...grant("b"), model: "other" })).rejects.toThrow();
+  expect(await g.pending()).toContain("a");
+  await Promise.all([g.tick("a"), createMediaGateway(o).tick("a")]);
+  expect(creates).toBe(1);
+  const restart = createMediaGateway(o);
+  if ((await g.inspect("a")).state === "running") await restart.tick("a");
+  await expect(restart.tick("a")).rejects.toThrow();
+  expect((await g.inspect("a")).state).toBe("settled");
+  expect(await restart.tick("a")).toBe("stored");
+  expect(creates).toBe(1);
+  await g.enqueue(grant("cancel"));
+  await g.tick("cancel");
+  await g.cancel("cancel");
+  await restart.tick("cancel");
+  expect(cancels).toBe(1);
+  expect((await g.inspect("cancel")).receipt?.actualMicros).toBe(7);
+  await g.enqueue(grant("early"));
+  await g.cancel("early");
+  expect(await g.tick("early")).toBe("resolved");
+  for (const name of ["lost", "wrong"]) {
+    await g.enqueue(grant(name));
+    await g.tick(name);
+    expect(await restart.tick(name)).toBe("review");
+    await g.resolve(name, 9, {
+      actor: "operator",
+      reason: "verified",
+      evidence: "provider",
+    });
+    expect(await g.tick(name)).toBe("resolved");
+  }
+  expect(creates).toBe(4);
+  expect(
+    (
+      await client.query(
+        "select sum(actual) as n from billing_spend.requests where scope=$1",
+        [scope],
+      )
+    ).rows.map((r) => Number(r.n)),
+  ).toEqual([32]);
+});
