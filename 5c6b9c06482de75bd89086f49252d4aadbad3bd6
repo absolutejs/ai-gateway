@@ -1,0 +1,42 @@
+{
+  "statement": {
+    "commit": "5c6b9c06482de75bd89086f49252d4aadbad3bd6",
+    "tree": "59175a97212f27319609c242223639cb509f39b8",
+    "target": "registry.npmjs.org public latest",
+    "artifacts": [
+      {
+        "name": "@absolutejs/ai-gateway",
+        "version": "0.7.0",
+        "file": "ai-gateway.tgz",
+        "sha256": "c69d34eed5b3191dbe95457aebe81804b9eafd1bfda055d7061735fbfa46f224",
+        "signature": "eB+Arvh7vq+dJW8Z8AU+SwHFzHs/e7aiDLH1LPiHEYc8MkPyFm/D0y1xo/QuAmSg635UVRhXheSXU0U5l8FJDA=="
+      }
+    ],
+    "build": [
+      "1.4.2",
+      "x64",
+      "linux"
+    ],
+    "proof": {
+      "bun": "1.4.2",
+      "command": [
+        "bash",
+        "-ec",
+        "bun install --frozen-lockfile\nbun run build\nbun run check:package\nbun test tests --timeout 30000\nbash scripts/postgres.sh\nbash scripts/rag-consumer.sh\nbun pm pack --ignore-scripts --quiet --filename /home/alexkahn/abs/ai-gateway/.git/local-receipts/5c6b9c06482de75bd89086f49252d4aadbad3bd6/ai-gateway.tgz\nsha256sum /home/alexkahn/abs/ai-gateway/.git/local-receipts/5c6b9c06482de75bd89086f49252d4aadbad3bd6/ai-gateway.tgz"
+      ],
+      "contractVersion": 1,
+      "createdAt": "2026-12-22T02:30:00.511Z",
+      "sourceTree": "59175a97212f27319609c242223639cb509f39b8",
+      "attestation": {
+        "algorithm": "ed25519",
+        "keyId": "2d563b45c0c637e374f8316030014dffca46f48991751e0affbef7873caed4cc",
+        "signature": "kukhF+GS0RNxPSOb9DK93kODgwp/XNXaHqOEXv1SdZdUyavHaJSWPdLyr4etVNdD7aZEY16MTn+UVT3AliSyAQ=="
+      }
+    },
+    "lock": "b7eec0519c1b4ffd2a27ade1969d49d3ce0711d25e272696f8b1ac4060a307d1",
+    "publish": "7f987e30b9932a7f6686dce355c46ac04da94f8e61938588754da64140d98e6a",
+    "log": "2e6ed7474434d9091c2aeee3a326d6e68025ff9f41bbfabf2041cda3c02c8fd5"
+  },
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAD0LPZFcowep7dg+ksQ7jCWjKLMvAMROz1+W0J9QVfps=\n-----END PUBLIC KEY-----\n",
+  "signature": "L7VV7aMoPIT0T75ha6KtGhFig9jH4ckf7sMpAJNMrrv2588JCFuj5p0X02NduRR4bz+1whWfLCLtT41JMrhnCA=="
+}
