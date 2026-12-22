@@ -59,7 +59,12 @@ export const transport =
           res.on("end", () => {
             try {
               if (!res.complete) return fail();
-              resolve(JSON.parse(Buffer.concat(chunks).toString()));
+              const payload = JSON.parse(Buffer.concat(chunks).toString());
+              resolve(
+                path === "/v1/embeddings"
+                  ? { requestId: res.headers["x-request-id"], payload }
+                  : payload,
+              );
             } catch {
               fail();
             }

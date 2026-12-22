@@ -8,7 +8,7 @@ export const manifest = defineManifest<Record<never, never>>()({
     docsUrl: "https://github.com/absolutejs/ai-gateway",
     tagline: "Bound and verify provider spending.",
     description:
-      "Use gatewaySchemaSql and createAIGateway to admit pinned, stored OpenAI text responses through Billing, reserve a maximum and retrieve final usage. Requires PostgreSQL, an approved price and server-side credentials.",
+      "Use gatewaySchemaSql and createAIGateway to admit pinned, stored OpenAI text responses through Billing, reserve a maximum and retrieve final usage. Use createEmbeddingGateway with direct HTTPS receipt approval for OpenAI small or large embeddings and RAG 0.33.1+. Requires PostgreSQL, an approved price and server-side credentials.",
   },
   settings: Type.Object({}),
   wiring: [],

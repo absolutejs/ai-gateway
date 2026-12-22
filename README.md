@@ -51,3 +51,35 @@ PostgreSQL stores immutable price versions in billing_spend.gateway_prices and s
 Fence the old worker first. For each unknown or abandoned attempt with a persisted response ID, reconstruct the gateway with the original terms and call `gateway.recover(permit)` using the exact stored permit. Supply the results and audited operator evidence to Billing's `reviewSpendRun`. Recovery can read expired price versions. It cannot launch generation. If a crash lost the response ID, or evidence expired or disagrees, keep the hold until independently reconciled through Billing. Never assume no charge. A fresh authorization is required for further work.
 
 Run `absolute-doctor --ai-gateway --production` with Doctor 0.58 or later. Use `bun run build`, `bun run check:package` and `bash scripts/postgres.sh` for offline provider fixtures and a temporary PostgreSQL instance.
+
+## Embeddings
+
+Reapply `gatewaySchemaSql()` before enabling this route. Configure the shared budget as above. Use one Billing installation with RAG 0.33.1 or newer. Give each embedding price its own immutable version. Approve flat USD input pricing for one project and model with no extra fees or stepped rates. The model names are provider aliases. Do not use the route if the provider cannot honor these limits for the entire approval window.
+
+```ts
+import { createEmbeddingGateway } from "@absolutejs/ai-gateway";
+import { resolveRAGEmbeddingProvider } from "@absolutejs/rag";
+
+const gateway = createEmbeddingGateway({
+  client, apiKey, organization, project,
+  receipt: "accept-direct-https",
+  budgetRounding: "ceil-per-attempt",
+  dimensions: 1536,
+  price: {
+    organization, project, model: "text-embedding-3-small",
+    billing: "flat-embedding-input", currency: "USD",
+    inputMicrosPerMillion, termsId, version, approvedBy, validFrom, expiresAt,
+  },
+});
+if (gateway.maximumMicros > authorizedMicros) throw Error("Insufficient budget");
+const vector = await gateway.run({
+  scope, period, runId, authorizationId, expiresAt: grantExpiry,
+  maxRequests: 1, maxMicros: authorizedMicros,
+}, ({ provider }) => resolveRAGEmbeddingProvider(provider).embed({ text }));
+```
+
+Use the callback's `embed({ text })` for standalone calls. Pass `provider` as the collection embedding provider inside the run. Await all work there. Each uncached embedding reserves once. Reranking, extraction and other providers need their own authorization. Choose 1–1,536 dimensions for small or 1–3,072 for `text-embedding-3-large`. Match the index dimension and re-embed into a fresh index when changing model or size.
+
+The gateway sends one string per request, capped locally at 128,000 bytes. It reserves the full [8,192-token provider limit](https://developers.openai.com/api/reference/resources/embeddings/methods/create) and relies on OpenAI to enforce token length. Chunk inputs before calling. At $0.02 per million input tokens, the maximum rounds up to 164 microdollars. Approve your own account terms.
+
+The HTTPS response is the evidence source. There is no independent provider lookup. The database must be trusted. The gateway saves a request ID, usage, exact cost and binding digest without storing input text or vectors. Restrict ledger writes and protect backups. A lost reply, duplicate ID or malformed response holds spend for review. Never retry automatically. After fencing the worker, use `gateway.recover(permit)` with the original configuration to recheck a recorded receipt for audited Billing review. Missing evidence requires independent reconciliation. Recovery cannot regenerate the vector. A new call needs a new authorization after review.

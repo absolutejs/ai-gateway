@@ -54,6 +54,12 @@ beforeAll(async () => {
     maxMicros: 100000000,
     maxRequests: 500,
   });
+  await createProviderBudget(client, "billing_spend").configure({
+    scope: "embeddings",
+    period: "p",
+    maxRequests: 500,
+    maxMicros: 100000000,
+  });
 }, 30000);
 afterAll(async () => close());
 const grant = () => ({
@@ -357,4 +363,199 @@ test("an overrun is recorded even when text is withheld", async () => {
     )
   ).rows[0]?.actual;
   expect(Number(actual)).toBeGreaterThan(gateway.maximumMicros(32));
+});
+
+import { buildEmbeddingGateway, type EmbeddingOptions } from "../src/embedding";
+const embeddingGrant = () => ({ ...grant(), scope: "embeddings" });
+const embeddingOptions = (large = false): EmbeddingOptions => {
+  const { client, project, organization, apiKey, budgetRounding, price } =
+    options();
+  const { approvedBy, termsId, currency, expiresAt, validFrom } = price;
+  return {
+    client,
+    project,
+    organization,
+    apiKey,
+    budgetRounding,
+    receipt: "accept-direct-https",
+    dimensions: 2,
+    price: {
+      project,
+      organization,
+      approvedBy,
+      termsId,
+      currency,
+      expiresAt,
+      validFrom,
+      version: large ? "large" : "small",
+      model: large ? "text-embedding-3-large" : "text-embedding-3-small",
+      billing: "flat-embedding-input",
+      inputMicrosPerMillion: large ? 130000 : 20000,
+    },
+  };
+};
+function embeddingFixture(o = embeddingOptions()) {
+  const f = { posts: 0, alter: (x: any) => x };
+  const gateway = buildEmbeddingGateway(o, async (path, h, body) => {
+    f.posts++;
+    expect(path).toBe("/v1/embeddings");
+    expect(h["X-Client-Request-Id"]).toBeTruthy();
+    expect(JSON.parse(body!)).toEqual({
+      model: o.price.model,
+      input: "hello",
+      dimensions: 2,
+      encoding_format: "float",
+    });
+    return f.alter({
+      requestId: "req_" + crypto.randomUUID(),
+      payload: {
+        model: o.price.model,
+        object: "list",
+        usage: { prompt_tokens: 51, total_tokens: 51 },
+        data: [{ object: "embedding", index: 0, embedding: [0.6, 0.8] }],
+      },
+    });
+  });
+  return { gateway, f };
+}
+const embeddingRows = async (runId: string) =>
+  (
+    await client.query(
+      "SELECT a.actual,a.status,a.permit,g.usage_receipt FROM billing_spend.attempts a LEFT JOIN billing_spend.gateway_embeddings g ON g.attempt_id=a.id WHERE a.run_id=$1",
+      [runId],
+    )
+  ).rows;
+test("single dispatch and exact receipt for both embedding models", async () => {
+  for (const large of [false, true]) {
+    const { gateway, f } = embeddingFixture(embeddingOptions(large));
+    expect(gateway.maximumMicros).toBe(large ? 1065 : 164);
+    const g = { ...embeddingGrant(), maxRequests: 1 };
+    const attempt = () =>
+      gateway.run(g, ({ embed }) => embed({ text: "hello" }));
+    const results = await Promise.allSettled([attempt(), attempt()]);
+    expect(
+      results.filter((x) => x.status === "fulfilled").map((x) => x.value),
+    ).toEqual([[0.6, 0.8]]);
+    expect(f.posts).toBe(1);
+    const [row] = await embeddingRows(g.runId);
+    expect(Number(row?.actual)).toBe(large ? 7 : 2);
+    expect(row?.usage_receipt).toMatchObject({
+      trillionthsUSD: large ? "6630000" : "1020000",
+      dimensions: 2,
+    });
+    expect(JSON.stringify(row)).not.toContain("hello");
+  }
+});
+test("reject invalid configuration, underfunded or mismatched requests before sending", async () => {
+  const o = embeddingOptions();
+  for (const override of [
+    { dimensions: 0 },
+    { dimensions: 1537 },
+    { receipt: undefined },
+    { price: { ...o.price, project: "other" } },
+  ])
+    expect(() =>
+      embeddingFixture({ ...o, ...override } as EmbeddingOptions),
+    ).toThrow();
+  const { gateway, f } = embeddingFixture();
+  await expect(
+    gateway.run({ ...embeddingGrant(), maxMicros: 163 }, ({ embed }) =>
+      embed({ text: "hello" }),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    gateway.run(embeddingGrant(), ({ embed }) =>
+      embed({ text: "hello", model: "other" }),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    gateway.run(embeddingGrant(), () =>
+      spendCall(
+        { kind: "embedding", route: o.price.model, input: { text: "hello" } },
+        async () => {
+          f.posts++;
+        },
+      ),
+    ),
+  ).rejects.toThrow();
+  expect(f.posts).toBe(0);
+});
+test("lost, conflicting and malformed replies fence the run and withhold vectors", async () => {
+  for (const edit of [
+    (x: any) => {
+      throw Error("secret");
+    },
+    (x: any) => delete x.requestId,
+    (x: any) => (x.payload.model = "other"),
+    (x: any) => x.payload.usage.total_tokens++,
+    (x: any) => (x.payload.data[0].embedding = [NaN, 0]),
+    (x: any) => (x.payload.data[0].embedding = [1]),
+    (x: any) => x.payload.data.push(x.payload.data[0]),
+  ]) {
+    const { gateway, f } = embeddingFixture();
+    f.alter = (x) => {
+      edit(x);
+      return x;
+    };
+    const g = embeddingGrant();
+    await expect(
+      gateway.run(g, async ({ embed }) => {
+        try {
+          await embed({ text: "hello" });
+        } catch {}
+        return embed({ text: "hello" });
+      }),
+    ).rejects.toThrow();
+    expect(f.posts).toBe(1);
+    const [row] = await embeddingRows(g.runId);
+    expect(row?.status).toBe("unknown");
+    await expect(gateway.recover(row?.permit as SpendPermit)).rejects.toThrow();
+  }
+});
+test("recover after receipt commit but lost acknowledgement, refuse altered evidence and never replay", async () => {
+  const o = embeddingOptions();
+  o.client = {
+    ...client,
+    async query(s, v) {
+      const result = await client.query(s, v);
+      if (s.includes("UPDATE billing_spend.gateway_embeddings")) throw Error();
+      return result;
+    },
+  };
+  const { gateway, f } = embeddingFixture(o);
+  const g = embeddingGrant();
+  await expect(
+    gateway.run(g, ({ embed }) => embed({ text: "hello" })),
+  ).rejects.toThrow();
+  const [row] = await embeddingRows(g.runId);
+  const fresh = embeddingFixture();
+  const permit = row?.permit as SpendPermit;
+  expect((await fresh.gateway.recover(permit)).actualMicros).toBe(2);
+  await client.query(
+    "UPDATE billing_spend.gateway_embeddings SET usage_receipt='{}' WHERE attempt_id=$1",
+    [permit.id],
+  );
+  await expect(fresh.gateway.recover(permit)).rejects.toThrow();
+  expect(f.posts + fresh.f.posts).toBe(1);
+});
+test("duplicate provider ids cannot pay for a second vector", async () => {
+  const { gateway, f } = embeddingFixture();
+  f.alter = (x) => ({ ...x, requestId: "req_duplicate" });
+  const attempt = () =>
+    gateway.run(embeddingGrant(), ({ embed }) => embed({ text: "hello" }));
+  await attempt();
+  await expect(attempt()).rejects.toThrow();
+  expect(f.posts).toBe(2);
+});
+test("overrun withholds the vector and records the actual cost", async () => {
+  const { gateway, f } = embeddingFixture();
+  f.alter = (x) => {
+    x.payload.usage = { prompt_tokens: 9000, total_tokens: 9000 };
+    return x;
+  };
+  const g = embeddingGrant();
+  await expect(
+    gateway.run(g, ({ embed }) => embed({ text: "hello" })),
+  ).rejects.toThrow();
+  expect(Number((await embeddingRows(g.runId))[0]?.actual)).toBe(180);
 });

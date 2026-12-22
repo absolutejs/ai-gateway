@@ -69,25 +69,41 @@ CREATE TABLE IF NOT EXISTS billing_spend.gateway_calls (
  started_at timestamptz NOT NULL DEFAULT now(),response_id text UNIQUE,
  usage_receipt jsonb,verified_at timestamptz,
  FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
+CREATE TABLE IF NOT EXISTS billing_spend.gateway_embeddings (
+ attempt_id text PRIMARY KEY REFERENCES billing_spend.attempts(id),
+ organization text NOT NULL, project text NOT NULL, version text NOT NULL,
+ deadline bigint NOT NULL, started_at timestamptz NOT NULL DEFAULT now(),
+ request_id text UNIQUE, usage_receipt jsonb, receipt_digest text, recorded_at timestamptz,
+ FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
 `
   );
 }
 
-function guard(ok: unknown): asserts ok {
+export function guard(ok: unknown): asserts ok {
   if (!ok) throw new SpendBlocked("policy");
 }
-function id(x: unknown) {
+export function id(x: unknown) {
   return typeof x === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(x);
 }
-function count(n: number, min = 0) {
-  guard(Number.isSafeInteger(n) && n >= min);
+export function count(n: unknown, min = 0) {
+  guard(typeof n === "number" && Number.isSafeInteger(n) && n >= min);
   return n;
 }
 function cap(n: number) {
   guard(count(n, 16) <= 128000);
   return n;
 }
-function amount(p: Price, input: number, cached: number, output: number) {
+export function amount(
+  p: Pick<
+    Price,
+    | "inputMicrosPerMillion"
+    | "cachedMicrosPerMillion"
+    | "outputMicrosPerMillion"
+  >,
+  input: number,
+  cached: number,
+  output: number,
+) {
   guard(count(input) >= count(cached));
   const exact =
     BigInt(input - cached) * BigInt(p.inputMicrosPerMillion) +
@@ -146,7 +162,7 @@ function priceOf(o: GatewayOptions) {
     outputMicrosPerMillion: p.outputMicrosPerMillion,
   } as const);
 }
-function digest(value: unknown) {
+export function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 function responseId(x: unknown): x is string {
@@ -224,6 +240,27 @@ function parse(
   return { text: deliver ? texts.join("") : null, receipt };
 }
 
+export async function pinPrice(
+  client: GatewayOptions["client"],
+  prices: string[],
+) {
+  try {
+    await client.transaction(async (sql) => {
+      await sql.query(
+        `INSERT INTO billing_spend.gateway_prices VALUES ($1,$2,$3,$4::text::jsonb) ON CONFLICT DO NOTHING`,
+        prices,
+      );
+      const stored = await sql.query(
+        `SELECT version FROM billing_spend.gateway_prices
+WHERE organization=$1 AND project=$2 AND version=$3 AND terms=$4::text::jsonb`,
+        prices,
+      );
+      guard(stored.rows.length === 1);
+    });
+  } catch {
+    throw new SpendBlocked("policy");
+  }
+}
 export function buildGateway(options: GatewayOptions, send: Transport) {
   const p = priceOf(options),
     { client } = options;
@@ -311,22 +348,7 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
     alive(count(expiresAt));
     // Reject redefinition before reserving. Dispatch rechecks the same terms
     // inside the transaction that consumes the permit.
-    try {
-      await client.transaction(async (sql) => {
-        await sql.query(
-          `INSERT INTO billing_spend.gateway_prices VALUES ($1,$2,$3,$4::text::jsonb) ON CONFLICT DO NOTHING`,
-          prices,
-        );
-        const stored = await sql.query(
-          `SELECT version FROM billing_spend.gateway_prices
-WHERE organization=$1 AND project=$2 AND version=$3 AND terms=$4::text::jsonb`,
-          prices,
-        );
-        guard(stored.rows.length === 1);
-      });
-    } catch {
-      throw new SpendBlocked("policy");
-    }
+    await pinPrice(client, prices);
     const pending = new WeakSet<object>();
     const bindings = new WeakMap<object, string>();
     const results = new Map<string, string | null>();

@@ -4,3 +4,11 @@ export { gatewaySchemaSql, model } from "./core";
 export type { GatewayOptions, RunGrant, Price, TextRequest } from "./core";
 export const createAIGateway = (options: GatewayOptions) =>
   buildGateway(options, send);
+import { buildEmbeddingGateway, type EmbeddingOptions } from "./embedding";
+export type {
+  EmbeddingGrant,
+  EmbeddingOptions,
+  EmbeddingPrice,
+} from "./embedding";
+export const createEmbeddingGateway = (options: EmbeddingOptions) =>
+  buildEmbeddingGateway(options, send);
