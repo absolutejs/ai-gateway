@@ -135,3 +135,27 @@ Use an independently approved price version with `billing: "flat-multimodal"` co
 Provide durable, access-controlled, encrypted storage with idempotent asynchronous save(key, text) and load(key) returning text or null. Use tenant isolation, bounded reads, retention and deletion controls. Gateway persists digests and spend evidence without PDF bytes or transcription. A verified lookup must settle before delivery. A failed protected save is recoverable by resume while the [stored response](https://developers.openai.com/api/reference/resources/responses/methods/retrieve) remains available under the original price configuration. Cached text must match the ledger digest. Resume can read and repair protected storage but cannot submit a paid request.
 
 After interruption, fence the old worker. Inspect Billing attempts and run status. Use gateway.recover(permit) for independent evidence and Billing reviewSpendRun for unresolved reservations. Never infer rejection from a timeout. If the response ID is lost, reconcile against authoritative external records. For an unusable, expired or truncated result, an authorized operator may call gateway.release(attemptId, {operator, reason}) after settlement or review. This retains the old receipt and retires its claim. Supply a new run and authorization to extract remaining pages. Do not release claims while workers are active. Hosts enforce operator authorization. Do not put document contents in review reasons.
+
+## Transcription in 0.5
+
+Apply gatewaySchemaSql again on your PostgreSQL primary. Configure an independent period budget under transcriptionBudgetScope(tenant, mode) for each authenticated tenant and mode. The host must authorize each exact source hash. Keep immutable, expiring operator approvals for the provider organization, project and terms.
+
+```ts
+const gateway = createTranscriptionGateway({
+  ...account, client, tenant, mode: "upload",
+  maxFileBytes: 8_388_608, maxSeconds: 180, maxOutputBytes: 262_144,
+  price: { ...approval, model: "gpt-transcribe", currency: "USD",
+    billing: "ceil-seconds-per-file", microsPerMinute: approvedRate },
+  receipt: "accept-direct-https", budgetRounding: "ceil-per-attempt",
+  outputs: protectedTranscriptStore
+})
+const result = await gateway.transcribe({ ...grant, sha256 }, { data })
+```
+
+Use this route only for [duration-based pricing](https://developers.openai.com/api/docs/models/gpt-transcribe) under independently verified terms covering every charge, with each request billed by whole seconds rounded up. Maximum allowances use actual decoded samples. Each receipt stores the exact microdollar numerator and denominator and rounds up only for the budget. Require an authenticated, unique request ID and [duration usage](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create) matching the submitted samples. Token-only replies cannot establish duration. Missing evidence, inconsistent counts or interrupted delivery stop further work. Actual overruns remain recorded for review. There is no automatic retry.
+
+Upload mode uses Documents 0.3 on Linux with FFmpeg, ffprobe and prlimit. Use isolated low-concurrency workers. At most 32 MiB of input, 600 seconds of decoded audio and 4 MiB aggregate text are permitted. No video or file metadata is sent. Up to ten independent 60-second chunks use sequential non-overlapping sample ranges. A word can straddle the boundary. Times are chunk positions, not word alignments.
+
+Turn mode accepts raw mono 16 kHz s16le PCM up to 60 seconds. Bind the grant to the exact turnId and sha256 of these bytes. Use Voice OpenAI Whisper 0.2 for buffered turns or RAG 0.36 for uploads. Each gateway operation owns its Billing run. Do not nest it in an existing spend run.
+
+Store transcripts under tenant isolation in encrypted, durable storage with bounded load(key) and idempotent save(key, text). Retain the original source privately for recovery. Use resume({data, turnId}) to read verified transcripts without dispatch. Never log speech, transcripts or credentials. A lost transcript cannot be reconstructed from its digest. Fence interrupted workers, use recover(permit) for existing direct evidence, and resolve unknown attempts with Billing reviewSpendRun using authoritative records. Only after verified resolution may an authorized operator release(attemptId, {operator, reason}) and give a fresh grant to transcribe. Completed chunks are reused. Grant a different turn ID only for genuinely different work.

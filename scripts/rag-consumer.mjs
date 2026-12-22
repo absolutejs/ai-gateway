@@ -16,6 +16,23 @@ mock.module("https", () => ({
           },
         });
         cb(r);
+        if (opts.path === "/v1/audio/transcriptions") {
+          expect(Buffer.isBuffer(body)).toBe(true);
+          expect(body.length).toBe(Number(opts.headers["Content-Length"]));
+          expect(body.includes(Buffer.from("RIFF"))).toBe(true);
+          r.headers["x-request-id"] = "req_transcription_" + calls;
+          r.emit(
+            "data",
+            Buffer.from(
+              JSON.stringify({
+                text: "recognized",
+                usage: { type: "duration", seconds: 1 },
+              }),
+            ),
+          );
+          r.emit("end");
+          return;
+        }
         if (opts.path.startsWith("/v1/responses")) {
           if (body) stored = JSON.parse(body);
           const id = "resp_packed";
@@ -294,6 +311,92 @@ test("one adapter one attempt", async () => {
         )
       ).rows,
     ).toEqual([{ status: "fulfilled" }]);
+
+    const { createTranscriptionGateway } =
+      await import("@absolutejs/ai-gateway");
+    const { openaiWhisper } = await import("@absolutejs/voice-openai-whisper");
+    const { createManagedRAGMediaExtractor } = await import("@absolutejs/rag");
+    const pcm = new Uint8Array(32000);
+    for (const mode of ["turn", "upload"]) {
+      const gateway = createTranscriptionGateway({
+        ...auth,
+        client,
+        tenant: "tenant",
+        mode,
+        maxSeconds: 5,
+        maxFileBytes: 50000,
+        maxOutputBytes: 50000,
+        outputs: {
+          async load(k) {
+            return store.get(k) ?? null;
+          },
+          async save(k, v) {
+            store.set(k, v);
+          },
+        },
+        receipt: "accept-direct-https",
+        budgetRounding: "ceil-per-attempt",
+        price: {
+          project,
+          organization,
+          model: "gpt-transcribe",
+          validFrom,
+          expiresAt,
+          version: "speech",
+          approvedBy: "ops",
+          termsId: "duration",
+          billing: "ceil-seconds-per-file",
+          currency: "USD",
+          microsPerMinute: 4500,
+        },
+      });
+      const budget = {
+        scope: gateway.scope,
+        period: "p",
+        maxRequests: 1,
+        maxMicros: 75,
+      };
+      await createProviderBudget(client, "billing_spend").configure(budget);
+      const authorize = async ({ sha256, turnId }) => ({
+        ...budget,
+        expiresAt,
+        sha256,
+        turnId,
+        runId: mode,
+        authorizationId: mode + "-grant",
+      });
+      if (mode === "turn") {
+        const session = openaiWhisper({ gateway, authorize }).open({
+          sessionId: "call",
+          format: {
+            container: "raw",
+            encoding: "pcm_s16le",
+            sampleRateHz: 16000,
+            channels: 1,
+          },
+        });
+        const finals = [];
+        session.on("final", (e) => finals.push(e.transcript.text));
+        await session.send(pcm);
+        await Promise.all([session.flush(), session.close()]);
+        expect(finals).toEqual(["recognized"]);
+      } else {
+        const { audioChunks } = await import("@absolutejs/documents/audio");
+        const data = audioChunks(pcm)[0].wav;
+        const extractor = createManagedRAGMediaExtractor({
+          gateway,
+          authorize: (sha256) => authorize({ sha256 }),
+        });
+        const docs = await extractor.extract({
+          data,
+          name: "test.wav",
+          contentType: "audio/wav",
+        });
+        expect(docs[0].text).toContain("recognized");
+        expect((await gateway.resume({ data })).text).toBe("recognized");
+      }
+    }
+    expect(calls).toBe(6);
   } finally {
     await db.close();
   }

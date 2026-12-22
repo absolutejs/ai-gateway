@@ -1,14 +1,14 @@
 import { request } from "node:https";
 
-export type Transport = (
+export type Transport<B = string> = (
   path: string,
   headers: Record<string, string>,
-  body?: string,
+  body?: B,
 ) => Promise<unknown>;
 
 // No redirects, SDK retries, pooled socket retries or host-supplied URLs.
 export const transport =
-  (connect: typeof request): Transport =>
+  (connect: typeof request): Transport<string | Buffer> =>
   (path, headers, body) =>
     new Promise((resolve, reject) => {
       const fail = () => reject(new Error("Gateway transport unavailable"));
@@ -26,7 +26,10 @@ export const transport =
             ...(body === undefined
               ? {}
               : {
-                  "Content-Type": "application/json",
+                  "Content-Type":
+                    path === "/v1/audio/transcriptions"
+                      ? headers["Content-Type"]!
+                      : "application/json",
                   "Content-Length": String(Buffer.byteLength(body)),
                 }),
           },
@@ -66,7 +69,9 @@ export const transport =
                 ),
               );
               resolve(
-                path === "/v1/embeddings" || path === "/v1/rerank"
+                path === "/v1/embeddings" ||
+                  path === "/v1/rerank" ||
+                  path === "/v1/audio/transcriptions"
                   ? { requestId: res.headers["x-request-id"], payload }
                   : payload,
               );

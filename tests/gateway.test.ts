@@ -947,3 +947,201 @@ test("native and white pages stay local and page limits apply before sending", a
   await expect(make().extract(auth(), { data })).rejects.toThrow();
   expect(f.posts).toBe(0);
 });
+import {
+  buildTranscriptionGateway,
+  type TranscriptionOptions,
+} from "../src/transcription";
+import { audioChunks } from "@absolutejs/documents/audio";
+async function speech(mode: "turn" | "upload" = "turn") {
+  const texts = new Map<string, string>();
+  const o: TranscriptionOptions = {
+    client,
+    tenant: crypto.randomUUID(),
+    mode,
+    maxSeconds: mode === "turn" ? 60 : 120,
+    maxFileBytes: 4000000,
+    maxOutputBytes: 1024,
+    project: "proj_test",
+    organization: "org-test",
+    apiKey: "secret",
+    receipt: "accept-direct-https",
+    budgetRounding: "ceil-per-attempt",
+    price: {
+      version: "speech",
+      organization: "org-test",
+      project: "proj_test",
+      approvedBy: "ops",
+      termsId: "seconds",
+      model: "gpt-transcribe",
+      billing: "ceil-seconds-per-file",
+      currency: "USD",
+      validFrom: 0,
+      expiresAt: 4102444800000,
+      microsPerMinute: 4501,
+    },
+    outputs: {
+      async load(k) {
+        return texts.get(k) ?? null;
+      },
+      async save(k, v) {
+        texts.set(k, v);
+      },
+    },
+  };
+  const state = {
+    calls: 0,
+    missing: false,
+    seconds: 1,
+    lost: false,
+    loseAt: 0,
+  };
+  const make = () =>
+    buildTranscriptionGateway(o, async (path, headers, body) => {
+      state.calls++;
+      expect(path).toBe("/v1/audio/transcriptions");
+      const form = await new Response(new Uint8Array(body!), {
+        headers: { "Content-Type": headers["Content-Type"]! },
+      }).formData();
+      expect(form.get("model")).toBe("gpt-transcribe");
+      expect(form.get("response_format")).toBe("json");
+      const wav = Buffer.from(await (form.get("file") as File).arrayBuffer());
+      expect(wav.readUInt32LE(24)).toBe(16000);
+      expect(wav.readUInt32LE(40)).toBe(wav.length - 44);
+      if (state.lost || state.calls === state.loseAt) throw Error("private");
+      return {
+        requestId: "req_" + crypto.randomUUID(),
+        payload: {
+          text: "sensitive transcript",
+          usage: state.missing
+            ? { type: "tokens" }
+            : { type: "duration", seconds: state.seconds },
+        },
+      };
+    });
+  const gateway = make();
+  await createProviderBudget(client, "billing_spend").configure({
+    scope: gateway.scope,
+    period: "p",
+    maxMicros: 100000,
+    maxRequests: 50,
+  });
+  const input = {
+    data:
+      mode === "turn"
+        ? new Uint8Array(32000)
+        : audioChunks(new Uint8Array(32000))[0]!.wav,
+    turnId: mode === "turn" ? "turn-1" : undefined,
+  };
+  const auth = () => ({
+    ...grant(),
+    scope: gateway.scope,
+    sha256: new Bun.CryptoHasher("sha256").update(input.data).digest("hex"),
+    turnId: input.turnId,
+  });
+  return { gateway, make, input, auth, texts, state, o };
+}
+test("turn claims, rounded duration, digest and protected transcript", async () => {
+  const { gateway, make, input, auth, texts, state } = await speech();
+  await expect(
+    gateway.transcribe({ ...auth(), sha256: "invalid" }, input),
+  ).rejects.toThrow();
+  expect(state.calls).toBe(0);
+  const pair = await Promise.allSettled([
+    gateway.transcribe(auth(), input),
+    make().transcribe(auth(), input),
+  ]);
+  expect(pair.some((p) => p.status === "fulfilled")).toBe(true);
+  expect(state.calls).toBe(1);
+  expect((await make().resume(input)).text).toBe("sensitive transcript");
+  expect(gateway.maximumMicros(16000)).toBe(76);
+  input.data[0] = 1;
+  await expect(gateway.transcribe(auth(), input)).rejects.toThrow();
+  input.data[0] = 0;
+  texts.set([...texts.keys()][0]!, "tampered");
+  await expect(make().resume(input)).rejects.toThrow();
+  expect(state.calls).toBe(1);
+});
+test("unknown duration, lost replies and inconsistent usage fence retries", async () => {
+  for (const problem of [{ missing: true }, { lost: true }, { seconds: 2 }]) {
+    const { gateway, input, auth, state } = await speech();
+    Object.assign(state, problem);
+    await expect(gateway.transcribe(auth(), input)).rejects.toThrow();
+    await expect(gateway.transcribe(auth(), input)).rejects.toThrow();
+    expect(state.calls).toBe(1);
+  }
+});
+test("stored duration evidence survives lost output, reviewed replacement requires a new grant", async () => {
+  const { gateway, input, auth, state, o } = await speech("upload");
+  const old = auth();
+  const save = o.outputs.save;
+  o.outputs.save = async () => {
+    throw Error("private");
+  };
+  await expect(gateway.transcribe(old, input)).rejects.toThrow();
+  o.outputs.save = save;
+  await expect(gateway.transcribe(auth(), input)).rejects.toThrow();
+  expect(state.calls).toBe(1);
+  const [row] = (
+    await client.query(
+      "SELECT a.id,a.status,g.usage_receipt FROM billing_spend.attempts a JOIN billing_spend.gateway_audio g ON g.attempt_id=a.id WHERE a.run_id=$1",
+      [old.runId],
+    )
+  ).rows;
+  expect(row?.status).toBe("fulfilled");
+  expect(JSON.stringify(row)).not.toContain("sensitive transcript");
+  await gateway.release(String(row!.id), {
+    operator: "ops",
+    reason: "confirmed lost transcript",
+  });
+  await expect(gateway.transcribe(old, input)).rejects.toThrow();
+  expect((await gateway.transcribe(auth(), input)).text).toBe(
+    "sensitive transcript",
+  );
+  expect(state.calls).toBe(2);
+});
+test("61 seconds, one completed chunk, one missing receipt, reviewed continuation", async () => {
+  const { gateway, input, auth, state } = await speech("upload");
+  const wav = Buffer.alloc(44 + 61 * 32000);
+  wav.set(audioChunks(new Uint8Array(2))[0]!.wav);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  input.data = wav;
+  state.seconds = 60;
+  state.loseAt = 2;
+  const first = auth();
+  await expect(gateway.transcribe(first, input)).rejects.toThrow();
+  expect(state.calls).toBe(2);
+  await expect(gateway.transcribe(auth(), input)).rejects.toThrow();
+  expect(state.calls).toBe(2);
+  const [unknown] = (
+    await client.query(
+      "SELECT permit FROM billing_spend.attempts WHERE run_id=$1 AND status='unknown'",
+      [first.runId],
+    )
+  ).rows;
+  const permit = unknown!.permit as SpendPermit;
+  await reviewSpendRun(
+    client,
+    first.runId,
+    { actor: "ops", reason: "verified rejection", evidence: "audit" },
+    [
+      {
+        ...permit,
+        outcome: "rejected",
+        actualMicros: 0,
+        evidence: "external-confirmation",
+      },
+    ],
+  );
+  await gateway.release(permit.id, {
+    operator: "ops",
+    reason: "provider confirmed rejection",
+  });
+  state.seconds = 1;
+  const result = await gateway.transcribe(auth(), input);
+  expect(result.segments.map((s) => [s.startMs, s.endMs])).toEqual([
+    [0, 60000],
+    [60000, 61000],
+  ]);
+  expect(state.calls).toBe(3);
+});

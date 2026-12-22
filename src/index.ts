@@ -29,3 +29,16 @@ export type { OCRInput, OCROptions } from "./ocr";
 export type { OCRPrice } from "./core";
 export const createOCRGateway = (options: OCROptions) =>
   buildOCRGateway(options, send);
+import {
+  buildTranscriptionGateway,
+  type TranscriptionOptions,
+} from "./transcription";
+export type {
+  TranscriptionOptions,
+  TranscriptionGrant,
+  TranscriptionPrice,
+  TranscriptionInput,
+} from "./transcription";
+export { transcriptionBudgetScope } from "./transcription";
+export const createTranscriptionGateway = (options: TranscriptionOptions) =>
+  buildTranscriptionGateway(options, send);

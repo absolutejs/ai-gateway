@@ -85,6 +85,13 @@ CREATE TABLE IF NOT EXISTS billing_spend.gateway_reranks (
  deadline bigint NOT NULL, started_at timestamptz NOT NULL DEFAULT now(),
  request_id text UNIQUE, usage_receipt jsonb, receipt_digest text, recorded_at timestamptz,
  FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
+CREATE TABLE IF NOT EXISTS billing_spend.gateway_audio (
+ attempt_id text PRIMARY KEY REFERENCES billing_spend.attempts(id),
+ organization text NOT NULL, project text NOT NULL, version text NOT NULL,
+ unit_key text NOT NULL, audio_hash text NOT NULL, released jsonb, deadline bigint NOT NULL, started_at timestamptz NOT NULL DEFAULT now(),
+ request_id text UNIQUE, usage_receipt jsonb, receipt_digest text, recorded_at timestamptz,
+ FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
+CREATE UNIQUE INDEX IF NOT EXISTS active_audio_unit ON billing_spend.gateway_audio(unit_key) WHERE released IS NULL;
 `
   );
 }

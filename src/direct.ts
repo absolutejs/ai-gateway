@@ -40,6 +40,7 @@ export function isRequestId(value: unknown): value is string {
 }
 type Prepared<O> = {
   binding: unknown;
+  claim?: { key: string; hash: string };
   candidateCount?: number;
   tokens: number;
   signal?: AbortSignal;
@@ -54,7 +55,7 @@ export function buildDirect<I extends object, O, API>(
   o: DirectOptions,
   config: {
     ceiling: (n: number) => number;
-    kind: "embedding" | "rerank";
+    kind: "embedding" | "rerank" | "extraction";
     adapter: symbol;
     dimensions?: number;
     maxCandidates?: number;
@@ -63,7 +64,12 @@ export function buildDirect<I extends object, O, API>(
   },
 ) {
   const { adapter, kind, dimensions, maxCandidates } = config;
-  const table = kind === "embedding" ? "gateway_embeddings" : "gateway_reranks";
+  const audio = kind === "extraction";
+  const table = audio
+    ? "gateway_audio"
+    : kind === "embedding"
+      ? "gateway_embeddings"
+      : "gateway_reranks";
   const { apiKey, client, organization, project } = o;
   guard(
     o.receipt === "accept-direct-https" &&
@@ -103,20 +109,30 @@ export function buildDirect<I extends object, O, API>(
     billing,
     validFrom,
     expiresAt,
-    inputMicrosPerMillion,
+    ...(audio
+      ? { microsPerMinute: inputMicrosPerMillion }
+      : { inputMicrosPerMillion }),
   };
   const prices = [organization, project, version, JSON.stringify(price)];
   const cost = (n: number) =>
-    amount(
-      {
-        inputMicrosPerMillion,
-        cachedMicrosPerMillion: 0,
-        outputMicrosPerMillion: 0,
-      },
-      n,
-      0,
-      0,
-    );
+    audio
+      ? {
+          microsNumerator: String(BigInt(n) * BigInt(inputMicrosPerMillion)),
+          microsDenominator: 60,
+          budgetMicros: count(
+            Number((BigInt(n) * BigInt(inputMicrosPerMillion) + 59n) / 60n),
+          ),
+        }
+      : amount(
+          {
+            inputMicrosPerMillion,
+            cachedMicrosPerMillion: 0,
+            outputMicrosPerMillion: 0,
+          },
+          n,
+          0,
+          0,
+        );
   const maximum = (tokens: number) => cost(count(tokens, 1)).budgetMicros;
   const alive = (deadline: number) => {
     const now = Date.now();
@@ -135,15 +151,17 @@ export function buildDirect<I extends object, O, API>(
     attempt: permit.id,
     binding: permit.requestDigest,
     model,
-    ...(kind === "embedding"
-      ? { dimensions }
-      : {
-          maxCandidates,
-          candidateCount,
-          tokens,
-          responseDigest,
-          identity: requestId.startsWith("local:") ? "local" : "provider",
-        }),
+    ...(audio
+      ? { samples: candidateCount, seconds: tokens, responseDigest }
+      : kind === "embedding"
+        ? { dimensions }
+        : {
+            maxCandidates,
+            candidateCount,
+            tokens,
+            responseDigest,
+            identity: requestId.startsWith("local:") ? "local" : "provider",
+          }),
     requestId,
     input,
     deadline,
@@ -167,13 +185,16 @@ export function buildDirect<I extends object, O, API>(
     );
     const saved = row.usage_receipt;
     record(saved);
-    const candidateCount =
-      kind === "rerank" ? count(saved.candidateCount, 1) : undefined;
+    const candidateCount = audio
+      ? count(saved.samples, 1)
+      : kind === "rerank"
+        ? count(saved.candidateCount, 1)
+        : undefined;
     const tokens = config.ceiling(candidateCount ?? 1);
     const maximumMicros = maximum(tokens);
     guard(permit.maximumMicros === maximumMicros);
     const responseDigest = saved.responseDigest;
-    if (kind === "rerank")
+    if (kind === "rerank" || audio)
       guard(
         typeof responseDigest === "string" &&
           /^[0-9a-f]{64}$/.test(responseDigest),
@@ -190,10 +211,16 @@ export function buildDirect<I extends object, O, API>(
     guard(
       Object.keys(saved).length === Object.keys(exact).length &&
         Object.entries(exact).every(([k, v]) => saved[k] === v) &&
-        digest(exact) === row.receipt_digest &&
+        digest(
+          audio ? Object.fromEntries(Object.entries(exact).sort()) : exact,
+        ) === row.receipt_digest &&
         (!expected || expected === row.receipt_digest),
     );
-    guard(exact.input <= tokens || exact.budgetMicros > maximumMicros);
+    guard(
+      audio
+        ? exact.input === tokens || exact.budgetMicros > maximumMicros
+        : exact.input <= tokens || exact.budgetMicros > maximumMicros,
+    );
     return {
       ...permit,
       evidence: row.request_id,
@@ -220,6 +247,7 @@ export function buildDirect<I extends object, O, API>(
     } = grant;
     alive(count(deadline));
     await pinPrice(client, prices);
+    const conflicts = new Set<string>();
     const receipts = new Map<string, string>();
     const policy: SpendPolicy = {
       client,
@@ -257,6 +285,13 @@ export function buildDirect<I extends object, O, API>(
         };
       },
       async lookup(permit) {
+        if (conflicts.delete(permit.id))
+          return {
+            ...permit,
+            actualMicros: 0,
+            outcome: "rejected",
+            evidence: "audio-conflict:" + permit.id,
+          };
         const expected = receipts.get(permit.id);
         guard(expected);
         receipts.delete(permit.id);
@@ -284,12 +319,25 @@ export function buildDirect<I extends object, O, API>(
       try {
         await client.transaction(async (sql) => {
           const result = await sql.query(
-            `INSERT INTO billing_spend.${table}(attempt_id,organization,project,version,deadline)
- SELECT a.id,t.organization,t.project,t.version,$7 FROM billing_spend.gateway_prices t,billing_spend.attempts a JOIN billing_spend.runs r ON r.run_id=a.run_id
+            `INSERT INTO billing_spend.${table}(attempt_id,organization,project,version,deadline${audio ? ",unit_key,audio_hash" : ""})
+ SELECT a.id,t.organization,t.project,t.version,$7${audio ? ",$8,$9" : ""} FROM billing_spend.gateway_prices t,billing_spend.attempts a JOIN billing_spend.runs r ON r.run_id=a.run_id
  WHERE t.organization=$1 AND t.project=$2 AND t.version=$3 AND t.terms=$4::text::jsonb
- AND a.id=$5 AND a.permit=$6::text::jsonb AND a.status='reserved' AND r.status='active' FOR UPDATE OF r RETURNING attempt_id`,
-            [...prices, id, JSON.stringify(permit), deadline],
+ AND a.id=$5 AND a.permit=$6::text::jsonb AND a.status='reserved' AND r.status='active' FOR UPDATE OF r ${audio ? "ON CONFLICT (unit_key) WHERE released IS NULL DO NOTHING" : ""} RETURNING attempt_id`,
+            [
+              ...prices,
+              id,
+              JSON.stringify(permit),
+              deadline,
+              ...(audio ? [prepared.claim!.key, prepared.claim!.hash] : []),
+            ],
           );
+          if (audio && !result.rows.length) {
+            const existing = await sql.query(
+              "SELECT attempt_id FROM billing_spend.gateway_audio WHERE unit_key=$1 AND released IS NULL",
+              [prepared.claim!.key],
+            );
+            if (existing.rows.length) conflicts.add(id);
+          }
           guard(result.rows.length === 1);
         });
         guard(!prepared.signal?.aborted);
@@ -308,7 +356,9 @@ export function buildDirect<I extends object, O, API>(
           prepared.candidateCount,
           result.responseDigest,
         );
-        const hash = digest(value);
+        const hash = digest(
+          audio ? Object.fromEntries(Object.entries(value).sort()) : value,
+        );
         const saved = await client.query(
           `UPDATE billing_spend.${table} SET request_id=$2,usage_receipt=$3::text::jsonb,receipt_digest=$4,recorded_at=now() WHERE attempt_id=$1 AND request_id IS NULL RETURNING attempt_id`,
           [id, result.requestId, JSON.stringify(value), hash],

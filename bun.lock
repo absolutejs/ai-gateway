@@ -12,7 +12,7 @@
       "devDependencies": {
         "@absolutejs/ai": "0.13.0",
         "@absolutejs/changelog": "0.10.3",
-        "@absolutejs/documents": "0.2.0",
+        "@absolutejs/documents": "0.3.0",
         "@absolutejs/rag": "0.34.0",
         "@electric-sql/pglite": "^0.3.14",
         "@types/bun": "1.4.2",
@@ -30,7 +30,7 @@
 
     "@absolutejs/changelog": ["@absolutejs/changelog@0.10.3", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-gmDppNrcxGyyymcGBQ4odDmL3vYxGTlRposTprIe4T8fjJ+PHL6YGr0USeB21wdrYPCReC+DC2RfQU/eb2QMmQ=="],
 
-    "@absolutejs/documents": ["@absolutejs/documents@0.2.0", "", { "dependencies": { "pdf-lib": "1.17.1", "pdfjs-dist": "6.3.289", "zod": "^4.0.0" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-rVBCt57BqWH6TH/v3Zlt2U1pAgLIfVcsDxz4Njy/Zh629FGURWgkUZsC7neBw7/15VdwBuROJROI7ZzltEW6jQ=="],
+    "@absolutejs/documents": ["@absolutejs/documents@0.3.0", "", { "dependencies": { "pdf-lib": "1.17.1", "pdfjs-dist": "6.3.289", "zod": "^4.0.0" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-GbG5AWfhrIfwGJlzDAFVxvCK14On5vXJH01TQbgz8rOtiuSTQWLUF7ajdkn1krBZ2+76u2ZwtAJkszsz5k/Rbw=="],
 
     "@absolutejs/egress": ["@absolutejs/egress@0.4.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-hGeC7hJs7PNCUf3QIZo4vEi8TaTIgUWMJSiOqJOsoy1UC5zCQeZXCPJ0pqTARuWMwHYMX3e24xJBVbEwWouFbQ=="],
 
