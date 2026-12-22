@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS billing_spend.gateway_embeddings (
  deadline bigint NOT NULL, started_at timestamptz NOT NULL DEFAULT now(),
  request_id text UNIQUE, usage_receipt jsonb, receipt_digest text, recorded_at timestamptz,
  FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
+CREATE TABLE IF NOT EXISTS billing_spend.gateway_reranks (
+ attempt_id text PRIMARY KEY REFERENCES billing_spend.attempts(id),
+ organization text NOT NULL, project text NOT NULL, version text NOT NULL,
+ deadline bigint NOT NULL, started_at timestamptz NOT NULL DEFAULT now(),
+ request_id text UNIQUE, usage_receipt jsonb, receipt_digest text, recorded_at timestamptz,
+ FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
 `
   );
 }

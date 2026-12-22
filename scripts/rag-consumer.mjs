@@ -16,6 +16,29 @@ mock.module("https", () => ({
         });
         cb(r);
         const req = JSON.parse(body);
+        if (opts.path === "/v1/rerank") {
+          expect(opts.hostname).toBe("api.voyageai.com");
+          expect(req).toEqual({
+            model: "rerank-2",
+            query: "query",
+            documents: ["alpha", "beta"],
+            top_k: 1,
+            truncation: false,
+            return_documents: false,
+          });
+          r.emit(
+            "data",
+            Buffer.from(
+              JSON.stringify({
+                model: req.model,
+                data: [{ index: 1, relevance_score: 0.8 }],
+                usage: { total_tokens: 8 },
+              }),
+            ),
+          );
+          r.emit("end");
+          return;
+        }
         r.emit(
           "data",
           Buffer.from(
@@ -42,8 +65,9 @@ test("one adapter one attempt", async () => {
   const { PGlite } = await import("@electric-sql/pglite");
   const { createProviderBudget } =
     await import("@absolutejs/billing/provider-budget");
-  const { resolveRAGEmbeddingProvider } = await import("@absolutejs/rag");
-  const { createEmbeddingGateway, gatewaySchemaSql } =
+  const { resolveRAGEmbeddingProvider, applyRAGReranking } =
+    await import("@absolutejs/rag");
+  const { createEmbeddingGateway, createRerankGateway, gatewaySchemaSql } =
     await import("@absolutejs/ai-gateway");
   const db = new PGlite();
   try {
@@ -112,6 +136,54 @@ test("one adapter one attempt", async () => {
     expect(rows.length).toBe(1);
     expect(rows[0].status).toBe("fulfilled");
     expect(Number(rows[0].actual)).toBe(1);
+    const limit = { ...budget, period: "voyage", maxMicros: 1600 };
+    await createProviderBudget(client, "billing_spend").configure(limit);
+    const reranker = createRerankGateway({
+      ...auth,
+      client,
+      maxCandidates: 2,
+      receipt: "accept-direct-https",
+      budgetRounding: "ceil-per-attempt",
+      price: {
+        project,
+        organization,
+        model: "rerank-2",
+        billing: "flat-voyage-rerank",
+        currency: "USD",
+        approvedBy: "operator",
+        termsId: "fixture",
+        version: "voyage-fixture",
+        validFrom,
+        expiresAt,
+        inputMicrosPerMillion: 50000,
+      },
+    });
+    const result = await reranker.run(
+      { ...limit, runId: "rank", authorizationId: "rank", expiresAt },
+      ({ provider }) =>
+        applyRAGReranking({
+          reranker: provider,
+          input: {
+            query: "query",
+            queryVector: [],
+            results: ["alpha", "beta", "gamma"].map((chunkText) => ({
+              chunkId: chunkText,
+              score: 0,
+              chunkText,
+            })),
+            candidateTopK: 2,
+            topK: 1,
+          },
+        }),
+    );
+    expect(result.map((x) => x.chunkId)).toEqual(["beta"]);
+    expect(calls).toBe(2);
+    const attempts = await db.query(
+      "select status,actual from billing_spend.attempts where kind='rerank'",
+    );
+    expect(attempts.rows.length).toBe(1);
+    expect(attempts.rows[0].status).toBe("fulfilled");
+    expect(Number(attempts.rows[0].actual)).toBe(1);
   } finally {
     await db.close();
   }

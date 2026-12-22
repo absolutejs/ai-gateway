@@ -12,3 +12,14 @@ export type {
 } from "./embedding";
 export const createEmbeddingGateway = (options: EmbeddingOptions) =>
   buildEmbeddingGateway(options, send);
+
+import { buildRerankGateway, type RerankOptions } from "./rerank";
+export type {
+  RerankOptions,
+  RerankGrant,
+  RerankPrice,
+  RerankRequest,
+  RerankCandidate,
+} from "./rerank";
+export const createRerankGateway = (options: RerankOptions) =>
+  buildRerankGateway(options, send);

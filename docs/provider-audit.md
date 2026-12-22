@@ -32,3 +32,15 @@ All 19 factories are denied. A future session permit must cover every send, reco
 | [LMNT](https://docs.lmnt.com/) | Vendor reports shutdown. Keep the package available for migration and warn in Doctor. |
 
 For every addition, demonstrate rejection before sending over budget, concurrent claim fencing, exact request binding, no implicit retries, receipt recovery after a restart, tamper rejection and overrun review. This audit uses documentation, source review and synthetic fixtures. No vendor account or paid traffic was used.
+
+## Reranking review for Gateway 0.3
+
+This decision supersedes the earlier retrieval exclusion only for the gateway-owned Voyage route. The existing RAG vendor clients use separate transports. Hardening those clients does not admit them to a managed run.
+
+| Provider | Decision and evidence |
+| --- | --- |
+| Voyage | Admit only [rerank-2](https://docs.voyageai.com/reference/reranker-api) with explicit direct evidence acceptance and trusted flat terms. [Usage](https://docs.voyageai.com/docs/pricing) counts the query for every candidate. Enforce the documented query-document and total ceilings through the provider with truncation disabled. Validate the returned model, usage and ranked indices. Use the single-use attempt identity when no provider ID exists. Recovery needs a committed receipt. |
+| Cohere | Deny. The [pricing rules](https://cohere.com/pricing) count chunks toward search units. The [API](https://docs.cohere.com/reference/rerank) also describes document truncation and model-dependent usage. A candidate count alone cannot prove the billable unit ceiling for the existing adapter. |
+| Jina | Deny. [Jina](https://jina.ai/en-US/reranker) describes token pricing and automatic chunking. A context length alone does not bound the total charged across chunks. |
+
+These findings use public contracts and offline fixtures. No live reranker traffic or paid provider tests were used.

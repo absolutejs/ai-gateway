@@ -6,6 +6,19 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Reserve and settle bounded Voyage rerank-2 through direct receipts and shared RAG validation.",
+					"symbols": [
+						"createRerankGateway"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.3.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Support bounded small and large OpenAI embeddings with direct HTTPS receipts, durable review and RAG adapter binding.",
 					"symbols": [
 						"createEmbeddingGateway"

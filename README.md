@@ -1,14 +1,14 @@
 # @absolutejs/ai-gateway
 
-Run a single-user-text OpenAI Responses request under a durable [Billing](https://github.com/absolutejs/billing/blob/main/docs/spend.md) budget in Bun. The gateway owns the HTTPS request, checks a fresh provider lookup and releases text after settlement. See the [provider audit](docs/provider-audit.md) for all excluded routes.
+Run OpenAI text, [embeddings](#embeddings) or [Voyage reranking](#voyage-reranking) under a durable [Billing](https://github.com/absolutejs/billing/blob/main/docs/spend.md) budget in Bun. The gateway owns HTTPS dispatch and releases results after settlement. Text uses a fresh provider lookup. Embeddings and reranking require explicit direct receipt acceptance. See the [provider audit](docs/provider-audit.md) for all excluded routes.
 
 ## Before deployment
 
 Install `@absolutejs/ai-gateway` and `@absolutejs/billing@0.27.0`. Use one Billing installation and a PostgreSQL primary. Apply `gatewaySchemaSql()` as a migration. It includes Billing's default schema. Configure the shared scope and period in an administrator path. The SQL client must expose query and transaction as in [the PostgreSQL test](tests/gateway.test.ts), commit before returning and bound query and connection timeouts.
 
-**Privacy.** The gateway requires stored responses. OpenAI documents [at least 30 days of application-state retention](https://developers.openai.com/api/docs/guides/your-data) for stored Responses. Use only an approved project with storage enabled. Do not enable this route under zero data retention. Request and response text stay out of gateway ledger rows. Restrict access to credentials, digests, receipt IDs and usage data.
+**Text privacy.** The text route requires stored responses. OpenAI documents [at least 30 days of application-state retention](https://developers.openai.com/api/docs/guides/your-data) for stored Responses. Use only an approved project with storage enabled. Do not enable this route under zero data retention. Request and response text stay out of gateway ledger rows. Restrict access to credentials, digests, receipt IDs and usage data.
 
-**Pricing.** Approve a project-specific, versioned USD contract covering the pinned model, default tier, cached input and all reasoning as output. Rates are integer microdollars per million tokens. Reject tiered pricing, extra fees, uncertain terms, unsupported caching or any account where this formula is insufficient. The provider must honor the terms for requests admitted during the validity window. Never derive rates or approval from the requester. Expiry and validity use Unix milliseconds. Require more than 60 seconds remaining at dispatch.
+**Text pricing.** Approve a project-specific, versioned USD contract covering the pinned model, default tier, cached input and all reasoning as output. Rates are integer microdollars per million tokens. Reject tiered pricing, extra fees, uncertain terms, unsupported caching or any account where this formula is insufficient. The provider must honor the terms for requests admitted during the validity window. Never derive rates or approval from the requester. Expiry and validity use Unix milliseconds. Require more than 60 seconds remaining at dispatch.
 
 ```ts
 import { createAIGateway, model } from "@absolutejs/ai-gateway";
@@ -83,3 +83,32 @@ Use the callback's `embed({ text })` for standalone calls. Pass `provider` as th
 The gateway sends one string per request, capped locally at 128,000 bytes. It reserves the full [8,192-token provider limit](https://developers.openai.com/api/reference/resources/embeddings/methods/create) and relies on OpenAI to enforce token length. Chunk inputs before calling. At $0.02 per million input tokens, the maximum rounds up to 164 microdollars. Approve your own account terms.
 
 The HTTPS response is the evidence source. There is no independent provider lookup. The database must be trusted. The gateway saves a request ID, usage, exact cost and binding digest without storing input text or vectors. Restrict ledger writes and protect backups. A lost reply, duplicate ID or malformed response holds spend for review. Never retry automatically. After fencing the worker, use `gateway.recover(permit)` with the original configuration to recheck a recorded receipt for audited Billing review. Missing evidence requires independent reconciliation. Recovery cannot regenerate the vector. A new call needs a new authorization after review.
+
+## Voyage reranking
+
+Apply gatewaySchemaSql() again to add billing_spend.gateway_reranks. Configure a shared Billing budget and a separate run grant as above. A trusted host must bind the key to the approved Voyage account. The organization and project identify the host's credential mapping. Voyage receives only the server-side bearer key and the ranking request. Use an immutable price version for flat USD input pricing with no unaccounted fees, credits or discounts.
+
+```ts
+import { createRerankGateway } from "@absolutejs/ai-gateway";
+import { applyRAGReranking } from "@absolutejs/rag";
+
+const gateway = createRerankGateway({
+  client, apiKey, organization, project, maxCandidates: 20,
+  receipt: "accept-direct-https", budgetRounding: "ceil-per-attempt",
+  price: {
+    project, organization, model: "rerank-2", currency: "USD",
+    billing: "flat-voyage-rerank", inputMicrosPerMillion,
+    approvedBy, termsId, version, validFrom, expiresAt,
+  },
+});
+const ranked = await gateway.run(grant, ({ provider }) =>
+  applyRAGReranking({
+    reranker: provider,
+    input: { query, results, queryVector: [], candidateTopK: 20, topK: 5 },
+  }),
+);
+```
+
+The standalone callback also exposes rerank(input). Use RAG 0.34 for the managed retrieval integration. Supply previously retrieved candidates and keep embedding or other paid work in separate authorized runs. The gateway sends only the query and selected chunk texts, disables truncation and binds the ordered IDs and score threshold locally. Select up to maxCandidates (1 through 1,000). Empty sets make no request. For N submitted documents, gateway.maximumMicros(N) reserves the lesser of 16,000 × N and 600,000 tokens at the approved rate. The provider enforces token lengths, including the 4,000-token query limit. Reducing topK alone does not reduce spend. Pre-chunk long documents.
+
+Direct evidence requires a trusted database and trusted HTTPS. There is no independent provider lookup. A receipt binds the attempt, exact request digest, digest of the parsed response, usage and cost. It stores neither raw text nor scores. When no provider ID is supplied, identity is local and the receipt uses the attempt ID. Provider IDs must be unique when present. A malformed response, lost reply or conflicting identity fences spending for review. Stop the old worker before using recover(permit) with the original configuration. Recovery rechecks a saved receipt only. Never replay a lost request or infer zero spend.

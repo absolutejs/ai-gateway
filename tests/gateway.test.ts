@@ -60,6 +60,12 @@ beforeAll(async () => {
     maxRequests: 500,
     maxMicros: 100000000,
   });
+  await createProviderBudget(client, "billing_spend").configure({
+    scope: "rank",
+    period: "p",
+    maxRequests: 500,
+    maxMicros: 100000000,
+  });
 }, 30000);
 afterAll(async () => close());
 const grant = () => ({
@@ -558,4 +564,233 @@ test("overrun withholds the vector and records the actual cost", async () => {
     gateway.run(g, ({ embed }) => embed({ text: "hello" })),
   ).rejects.toThrow();
   expect(Number((await embeddingRows(g.runId))[0]?.actual)).toBe(180);
+});
+import { buildRerankGateway, type RerankOptions } from "../src/rerank";
+const rerankOptions = (): RerankOptions => {
+  const { project, organization, apiKey, budgetRounding, price } = options();
+  const { approvedBy, termsId, currency, expiresAt, validFrom } = price;
+  return {
+    project,
+    organization,
+    apiKey,
+    budgetRounding,
+    client,
+    maxCandidates: 1000,
+    receipt: "accept-direct-https",
+    price: {
+      project,
+      organization,
+      approvedBy,
+      termsId,
+      currency,
+      expiresAt,
+      validFrom,
+      model: "rerank-2",
+      billing: "flat-voyage-rerank",
+      version: "voyage",
+      inputMicrosPerMillion: 50000,
+    },
+  };
+};
+const rankingInput = () => ({
+  query: "private query",
+  results: ["one", "two"].map((chunkText) => ({
+    chunkId: "private-" + chunkText,
+    chunkText,
+    score: 0,
+  })),
+  topK: 1,
+});
+const rankingGrant = () => ({
+  ...grant(),
+  scope: "rank",
+  maxMicros: 1600,
+  maxRequests: 1,
+});
+function rankFixture(o = rerankOptions()) {
+  const f = { calls: 0, edit: (r: any) => r };
+  const gateway = buildRerankGateway(o, async (path, headers, body) => {
+    f.calls++;
+    expect(path).toBe("/v1/rerank");
+    expect(headers).toEqual({ Authorization: "Bearer secret" });
+    expect(JSON.parse(body!)).toEqual({
+      model: "rerank-2",
+      query: "private query",
+      documents: ["one", "two"],
+      top_k: 1,
+      truncation: false,
+      return_documents: false,
+    });
+    return f.edit({
+      payload: {
+        model: "rerank-2",
+        usage: { total_tokens: 41 },
+        data: [{ index: 1, relevance_score: 0.75 }],
+      },
+    });
+  });
+  return { gateway, f };
+}
+const rankRow = async (runId: string) =>
+  (
+    await client.query(
+      "SELECT a.actual,a.status,a.permit,g.usage_receipt FROM billing_spend.attempts a LEFT JOIN billing_spend.gateway_reranks g ON g.attempt_id=a.id WHERE a.run_id=$1",
+      [runId],
+    )
+  ).rows[0]!;
+test("Voyage reserves every selected pair once and records local evidence without document contents", async () => {
+  const { gateway, f } = rankFixture();
+  expect(gateway.maximumMicros(1)).toBe(800);
+  expect(gateway.maximumMicros(38)).toBe(30000);
+  expect(gateway.maximumMicros(1000)).toBe(30000);
+  const g = rankingGrant();
+  const run = () => gateway.run(g, ({ rerank }) => rerank(rankingInput()));
+  const outcomes = await Promise.allSettled([run(), run()]);
+  expect(
+    outcomes.filter((x) => x.status === "fulfilled").map((x) => x.value),
+  ).toEqual([[{ chunkId: "private-two", chunkText: "two", score: 0.75 }]]);
+  expect(f.calls).toBe(1);
+  const row = await rankRow(g.runId);
+  expect(row.usage_receipt).toMatchObject({
+    identity: "local",
+    candidateCount: 2,
+    tokens: 32000,
+    trillionthsUSD: "2050000",
+    budgetMicros: 3,
+    responseDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(JSON.stringify(row)).not.toContain("private");
+  expect(Number(row.actual)).toBe(3);
+});
+test("reject unsupported models, invalid caps, substitute actions and short budgets before sending", async () => {
+  const { gateway, f } = rankFixture();
+  for (const maxCandidates of [0, 1001, NaN])
+    expect(() => rankFixture({ ...rerankOptions(), maxCandidates })).toThrow();
+  const o = rerankOptions();
+  expect(() =>
+    rankFixture({
+      ...o,
+      price: { ...o.price, model: "rerank-3" as "rerank-2" },
+    }),
+  ).toThrow();
+  await expect(
+    gateway.run({ ...rankingGrant(), maxMicros: 1599 }, ({ rerank }) =>
+      rerank(rankingInput()),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    gateway.run(rankingGrant(), ({ rerank }) =>
+      rerank({ ...rankingInput(), model: "cohere" }),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    gateway.run(rankingGrant(), () =>
+      spendCall(
+        { kind: "rerank", route: "rerank-2", input: rankingInput() },
+        async () => {
+          f.calls++;
+        },
+      ),
+    ),
+  ).rejects.toThrow();
+  expect(f.calls).toBe(0);
+});
+test("reordered candidates during reservation cannot change the approved request", async () => {
+  const input = rankingInput(),
+    o = rerankOptions();
+  o.client = {
+    ...client,
+    transaction: (fn) =>
+      client.transaction((tx) =>
+        fn({
+          query: async (s, v) => {
+            const rows = await tx.query(s, v);
+            if (s.includes("INSERT INTO billing_spend.attempts"))
+              input.results.reverse();
+            return rows;
+          },
+        }),
+      ),
+  };
+  const { gateway, f } = rankFixture(o);
+  await expect(
+    gateway.run(rankingGrant(), ({ rerank }) => rerank(input)),
+  ).rejects.toThrow();
+  expect(f.calls).toBe(0);
+});
+test("missing or inconsistent usage, invalid rows and network errors hold the run without retry", async () => {
+  for (const edit of [
+    (r: any) => delete r.payload.usage,
+    (r: any) => (r.payload.model = "rerank-3"),
+    (r: any) => (r.payload.data[0].index = 4),
+    (r: any) => (r.payload.usage.total_tokens = -1),
+    (r: any) => (r.requestId = ""),
+    () => {
+      throw Error("secret");
+    },
+  ]) {
+    const { gateway, f } = rankFixture();
+    f.edit = (r) => {
+      edit(r);
+      return r;
+    };
+    const g = { ...rankingGrant(), maxRequests: 2, maxMicros: 3200 };
+    await expect(
+      gateway.run(g, async ({ rerank }) => {
+        try {
+          await rerank(rankingInput());
+        } catch {}
+        return rerank(rankingInput());
+      }),
+    ).rejects.toThrow("review");
+    const row = await rankRow(g.runId);
+    expect(row.status).toBe("unknown");
+    await expect(gateway.recover(row.permit as SpendPermit)).rejects.toThrow();
+    expect(f.calls).toBe(1);
+  }
+});
+test("deduplicate provider receipts and recover acknowledged storage without replay", async () => {
+  const o = rerankOptions();
+  o.client = {
+    ...client,
+    async query(s, v) {
+      const result = await client.query(s, v);
+      if (s.includes("UPDATE billing_spend.gateway_reranks")) throw Error();
+      return result;
+    },
+  };
+  const first = rankFixture(o),
+    second = rankFixture();
+  const g = rankingGrant();
+  first.f.edit = second.f.edit = (r) => ({
+    ...r,
+    requestId: "voyage_fixture_01",
+  });
+  await expect(
+    first.gateway.run(g, ({ rerank }) => rerank(rankingInput())),
+  ).rejects.toThrow();
+  const row = await rankRow(g.runId);
+  const permit = row.permit as SpendPermit;
+  expect((await second.gateway.recover(permit)).actualMicros).toBe(3);
+  expect(second.f.calls).toBe(0);
+  await expect(
+    second.gateway.run(rankingGrant(), ({ rerank }) => rerank(rankingInput())),
+  ).rejects.toThrow();
+  await client.query(
+    "UPDATE billing_spend.gateway_reranks SET receipt_digest='' WHERE attempt_id=$1",
+    [permit.id],
+  );
+  await expect(second.gateway.recover(permit)).rejects.toThrow();
+});
+test("record unexpected overrun without releasing ranks", async () => {
+  const { gateway, f } = rankFixture();
+  f.edit = (r) => {
+    r.payload.usage.total_tokens = 33000;
+    return r;
+  };
+  const g = rankingGrant();
+  await expect(
+    gateway.run(g, ({ rerank }) => rerank(rankingInput())),
+  ).rejects.toThrow();
+  expect(Number((await rankRow(g.runId)).actual)).toBe(1650);
 });

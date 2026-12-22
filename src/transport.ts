@@ -14,7 +14,8 @@ export const transport =
       const fail = () => reject(new Error("Gateway transport unavailable"));
       const req = connect(
         {
-          hostname: "api.openai.com",
+          hostname:
+            path === "/v1/rerank" ? "api.voyageai.com" : "api.openai.com",
           port: 443,
           path,
           method: body === undefined ? "GET" : "POST",
@@ -49,7 +50,7 @@ export const transport =
           }
           res.on("data", (chunk: Buffer) => {
             size += chunk.length;
-            if (size > 4 * 1024 * 1024) {
+            if (size > (path === "/v1/rerank" ? 1 : 4) * 1024 * 1024) {
               res.destroy();
               fail();
               return;
@@ -59,9 +60,13 @@ export const transport =
           res.on("end", () => {
             try {
               if (!res.complete) return fail();
-              const payload = JSON.parse(Buffer.concat(chunks).toString());
+              const payload = JSON.parse(
+                new TextDecoder("utf-8", { fatal: true }).decode(
+                  Buffer.concat(chunks),
+                ),
+              );
               resolve(
-                path === "/v1/embeddings"
+                path === "/v1/embeddings" || path === "/v1/rerank"
                   ? { requestId: res.headers["x-request-id"], payload }
                   : payload,
               );
