@@ -35,7 +35,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun build src/index.ts src/manifest.ts --outdir dist --target bun --external '@absolutejs/billing/*' --external @absolutejs/manifest --external typebox && absolute-manifest emit",
-    "check:package": "tsc --noEmit && bun test tests && absolute-manifest verify-package && absolute-changelog check",
+    "check:package": "tsc --noEmit && bun scripts/verifyAudio.mjs && bun test tests && absolute-manifest verify-package && absolute-changelog check",
     "test": "bun test tests",
     "prepublishOnly": "bun run check:package"
   },
