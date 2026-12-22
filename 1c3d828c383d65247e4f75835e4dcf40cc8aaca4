@@ -1,0 +1,59 @@
+{
+  "statement": {
+    "commit": "1c3d828c383d65247e4f75835e4dcf40cc8aaca4",
+    "tree": "ee9b725415d76e6ae01a9dbb3366db15fa2f3328",
+    "target": "registry.npmjs.org public latest",
+    "artifacts": [
+      {
+        "name": "@absolutejs/ai-gateway",
+        "version": "0.6.1",
+        "file": "ai-gateway.tgz",
+        "sha256": "b92420f2bad900f2e520c82c283d8169fe48af71b48b4b535d67231169236dca",
+        "signature": "Pew1nXCdnbxigqvsZ66kbJAsh8GdPsTIerkjeEI6NkyajcMYlO69sVteH6JwPZs7mDg1ISipyA8UWmD5pAitBw=="
+      }
+    ],
+    "build": [
+      "1.4.2",
+      "x64",
+      "linux"
+    ],
+    "proof": {
+      "bun": "1.4.2",
+      "command": [
+        "bash",
+        "-ec",
+        "bun install --frozen-lockfile\nbun run build\nbun run check:package\nbun test tests --timeout 30000\nbash scripts/postgres.sh\nbash scripts/rag-consumer.sh\nbun pm pack --ignore-scripts --quiet --filename /home/alexkahn/abs/ai-gateway/.git/local-receipts/1c3d828c383d65247e4f75835e4dcf40cc8aaca4/ai-gateway.tgz\nsha256sum /home/alexkahn/abs/ai-gateway/.git/local-receipts/1c3d828c383d65247e4f75835e4dcf40cc8aaca4/ai-gateway.tgz"
+      ],
+      "contractVersion": 1,
+      "createdAt": "2026-12-22T02:12:06.663Z",
+      "sourceTree": "ee9b725415d76e6ae01a9dbb3366db15fa2f3328",
+      "attestation": {
+        "algorithm": "ed25519",
+        "keyId": "2d563b45c0c637e374f8316030014dffca46f48991751e0affbef7873caed4cc",
+        "signature": "JEI+butir0b/zgDfV3qo2BfXO/hkYM52LMCe54M6dLcgOGa6PLfJcBSjmWZmuIbU65I8TBGlEMw3Oj3ndJFzBQ=="
+      }
+    },
+    "lock": "b7eec0519c1b4ffd2a27ade1969d49d3ce0711d25e272696f8b1ac4060a307d1",
+    "publish": "7f987e30b9932a7f6686dce355c46ac04da94f8e61938588754da64140d98e6a",
+    "log": "420a032887e5af3b646105723db433e8d381a3e3d51ca4ce3508863f6667347e",
+    "archiveMatch": true,
+    "runs": [
+      {
+        "conclusion": "success",
+        "headSha": "1c3d828c383d65247e4f75835e4dcf40cc8aaca4",
+        "status": "completed",
+        "url": "https://github.com/absolutejs/ai-gateway/actions/runs/50951709892",
+        "workflowName": "Publish"
+      },
+      {
+        "conclusion": "success",
+        "headSha": "1c3d828c383d65247e4f75835e4dcf40cc8aaca4",
+        "status": "completed",
+        "url": "https://github.com/absolutejs/ai-gateway/actions/runs/50951710119",
+        "workflowName": "Gateway"
+      }
+    ]
+  },
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAD0LPZFcowep7dg+ksQ7jCWjKLMvAMROz1+W0J9QVfps=\n-----END PUBLIC KEY-----\n",
+  "signature": "HtblWgHEQ1EgbLFcnxdnNLRKYFnokmBAccgNGBfsgzIMOze256AD+RG5aj+V5etOykk9mWq3o6ci9h6JJl8eAg=="
+}
