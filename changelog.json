@@ -6,6 +6,20 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Manage bounded page and whole-PDF recognition with durable claims, reviewed recovery and protected output storage.",
+					"symbols": [
+						"createOCRGateway",
+						"ocrBudgetScope"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.4.0"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "Reserve and settle bounded Voyage rerank-2 through direct receipts and shared RAG validation.",
 					"symbols": [
 						"createRerankGateway"

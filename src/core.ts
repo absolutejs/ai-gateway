@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS billing_spend.gateway_calls (
  started_at timestamptz NOT NULL DEFAULT now(),response_id text UNIQUE,
  usage_receipt jsonb,verified_at timestamptz,
  FOREIGN KEY(organization,project,version) REFERENCES billing_spend.gateway_prices);
+CREATE TABLE IF NOT EXISTS billing_spend.gateway_ocr (
+ unit_key text NOT NULL, attempt_id text PRIMARY KEY REFERENCES billing_spend.gateway_calls,
+ output_digest text, released jsonb);
+CREATE UNIQUE INDEX IF NOT EXISTS active_ocr_unit ON billing_spend.gateway_ocr(unit_key) WHERE released IS NULL;
 CREATE TABLE IF NOT EXISTS billing_spend.gateway_embeddings (
  attempt_id text PRIMARY KEY REFERENCES billing_spend.attempts(id),
  organization text NOT NULL, project text NOT NULL, version text NOT NULL,
@@ -120,7 +124,9 @@ export function amount(
     budgetMicros: count(Number((exact + 999999n) / 1000000n)),
   };
 }
-function priceOf(o: GatewayOptions) {
+export type OCRPrice = Omit<Price, "billing"> & { billing: "flat-multimodal" };
+type Options = Omit<GatewayOptions, "price"> & { price: Price | OCRPrice };
+function priceOf(o: Options, ocr: boolean) {
   const p = o.price;
   guard(
     o.storage === "accept-openai-retention" &&
@@ -145,7 +151,7 @@ function priceOf(o: GatewayOptions) {
     p.model === model &&
       p.currency === "USD" &&
       p.tier === "default" &&
-      p.billing === "flat-text-only",
+      p.billing === (ocr ? "flat-multimodal" : "flat-text-only"),
   );
   guard(count(p.validFrom) < count(p.expiresAt));
   guard(count(p.cachedMicrosPerMillion) <= count(p.inputMicrosPerMillion, 1));
@@ -182,7 +188,7 @@ function parse(
   permit: SpendPermit,
   responseId: string,
   limit: number,
-  p: Price,
+  p: Price | OCRPrice,
 ) {
   record(raw);
   guard(
@@ -268,7 +274,17 @@ WHERE organization=$1 AND project=$2 AND version=$3 AND terms=$4::text::jsonb`,
   }
 }
 export function buildGateway(options: GatewayOptions, send: Transport) {
-  const p = priceOf(options),
+  const { maximumMicros, run, recover } = buildResponses(options, send);
+  return Object.freeze({ maximumMicros, run, recover });
+}
+export function buildResponses(
+  options: Options,
+  send: Transport,
+  mode?: "page" | "whole-pdf",
+) {
+  const routeName = mode ? "openai/responses/ocr/" + mode : route;
+  const kind = mode ? "extraction" : "text";
+  const p = priceOf(options, !!mode),
     { client } = options;
   const auth = {
     Authorization: "Bearer " + options.apiKey,
@@ -288,8 +304,8 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
  FROM billing_spend.gateway_calls g JOIN billing_spend.attempts a ON a.id=g.attempt_id
  JOIN billing_spend.gateway_prices t USING(organization,project,version)
  WHERE g.organization=$1 AND g.project=$2 AND g.version=$3 AND t.terms=$4::text::jsonb
- AND a.id=$5 AND a.permit=$6::text::jsonb AND a.status IN ('reserved','unknown')`,
-        [...prices, permit.id, JSON.stringify(permit)],
+ AND a.id=$5 AND a.permit=$6::text::jsonb AND a.route=$7 AND a.status IN ('reserved','unknown'${mode ? ", 'fulfilled'" : ""})`,
+        [...prices, permit.id, JSON.stringify(permit), routeName],
       )
     ).rows[0];
     guard(
@@ -312,6 +328,17 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
       [permit.id, JSON.stringify(result.receipt), rid],
     );
     guard(saved.rows.length === 1);
+    if (mode) {
+      const hash = digest(result.text);
+      guard(
+        (
+          await client.query(
+            `UPDATE billing_spend.gateway_ocr SET output_digest=$2 WHERE attempt_id=$1 AND released IS NULL AND (output_digest IS NULL OR output_digest=$2) RETURNING attempt_id`,
+            [permit.id, hash],
+          )
+        ).rows.length === 1,
+      );
+    }
     const evidence: SpendEvidence = {
       ...permit,
       evidence: rid,
@@ -357,6 +384,7 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
     await pinPrice(client, prices);
     const pending = new WeakSet<object>();
     const bindings = new WeakMap<object, string>();
+    const conflicts = new Set<string>();
     const results = new Map<string, string | null>();
     const policy: SpendPolicy = {
       client,
@@ -368,8 +396,8 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
       maxRequests,
       async approve(a, attempt) {
         guard(
-          a.kind === "text" &&
-            a.route === route &&
+          a.kind === kind &&
+            a.route === routeName &&
             typeof a.input === "object" &&
             a.input &&
             pending.delete(a.input),
@@ -385,6 +413,14 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
         };
       },
       async lookup(permit) {
+        // Only the explicit no-row result proves this worker lost the claim before dispatch.
+        if (conflicts.delete(permit.id))
+          return {
+            ...permit,
+            outcome: "rejected",
+            actualMicros: 0,
+            evidence: "ocr-claim-conflict:" + permit.id,
+          };
         const result = await verify(permit);
         if (
           !result.valid &&
@@ -400,15 +436,14 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
       guard(
         typeof input === "string" &&
           input.length > 0 &&
-          input.length <= 128000 &&
-          Buffer.byteLength(input) <= 128000 &&
+          Buffer.byteLength(input) <= (mode ? 24 * 1024 * 1024 : 128000) &&
           input.isWellFormed() &&
           cap(limit) <= maxOutputTokens,
       );
       const exact = Object.freeze({ input, maxOutputTokens: limit });
       pending.add(exact);
       const key = await spendCall(
-        { kind: "text", route, input: exact },
+        { kind, route: routeName, input: exact },
         async () => {
           const permit = currentSpendPermit();
           guard(
@@ -416,9 +451,10 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
               bindings.get(exact) === permit.requestDigest &&
               bindings.delete(exact),
           );
+          const unit = mode ? JSON.parse(input) : null;
           const body = JSON.stringify({
             model,
-            input,
+            input: mode ? unit.content : input,
             max_output_tokens: limit,
             store: true,
             stream: false,
@@ -446,6 +482,16 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
                 ],
               );
               guard(row.rows.length === 1);
+              if (mode) {
+                const claim = await sql.query(
+                  "INSERT INTO billing_spend.gateway_ocr(unit_key,attempt_id) VALUES ($1,$2) ON CONFLICT (unit_key) WHERE released IS NULL DO NOTHING RETURNING attempt_id",
+                  [unit.key, permit.id],
+                );
+                if (!claim.rows.length) {
+                  conflicts.add(permit.id);
+                  throw new SpendBlocked("review");
+                }
+              }
             });
             alive(expiresAt);
             const response = await send(
@@ -505,5 +551,5 @@ export function buildGateway(options: GatewayOptions, send: Transport) {
     const provider = Object.freeze({ stream });
     return withSpendRun(policy, () => work({ generate, provider }));
   }
-  return Object.freeze({ maximumMicros: maximum, run, recover });
+  return Object.freeze({ maximumMicros: maximum, run, recover, verify });
 }

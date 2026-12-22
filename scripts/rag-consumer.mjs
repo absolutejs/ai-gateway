@@ -1,6 +1,7 @@
 import { test, mock, expect } from "bun:test";
 import { EventEmitter } from "node:events";
-let calls = 0;
+let calls = 0,
+  stored;
 mock.module("https", () => ({
   request(opts, cb) {
     calls++;
@@ -15,6 +16,38 @@ mock.module("https", () => ({
           },
         });
         cb(r);
+        if (opts.path.startsWith("/v1/responses")) {
+          if (body) stored = JSON.parse(body);
+          const id = "resp_packed";
+          const payload = body
+            ? { id }
+            : {
+                ...stored,
+                id,
+                object: "response",
+                error: null,
+                status: "completed",
+                previous_response_id: null,
+                usage: {
+                  input_tokens: 20,
+                  output_tokens: 1,
+                  input_tokens_details: { cached_tokens: 0 },
+                  output_tokens_details: { reasoning_tokens: 0 },
+                  total_tokens: 21,
+                },
+                output: [
+                  {
+                    type: "message",
+                    role: "assistant",
+                    status: "completed",
+                    content: [{ type: "output_text", text: "verified" }],
+                  },
+                ],
+              };
+          r.emit("data", Buffer.from(JSON.stringify(payload)));
+          r.emit("end");
+          return;
+        }
         const req = JSON.parse(body);
         if (opts.path === "/v1/rerank") {
           expect(opts.hostname).toBe("api.voyageai.com");
@@ -184,6 +217,83 @@ test("one adapter one attempt", async () => {
     expect(attempts.rows.length).toBe(1);
     expect(attempts.rows[0].status).toBe("fulfilled");
     expect(Number(attempts.rows[0].actual)).toBe(1);
+
+    const { createOCRGateway, model } = await import("@absolutejs/ai-gateway");
+    const { createManagedRAGPDFExtractor } = await import("@absolutejs/rag");
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = await PDFDocument.create();
+    pdf
+      .addPage([90, 90])
+      .drawRectangle({ x: 10, y: 10, width: 30, height: 30 });
+    const data = await pdf.save();
+    const store = new Map();
+    const ocr = createOCRGateway({
+      ...auth,
+      client,
+      tenant: "tenant",
+      mode: "page",
+      maxPages: 2,
+      maxFileBytes: 65536,
+      maxOutputBytes: 65536,
+      outputs: {
+        async load(k) {
+          return store.get(k) ?? null;
+        },
+        async save(k, v) {
+          store.set(k, v);
+        },
+      },
+      storage: "accept-openai-retention",
+      zeroDataRetention: false,
+      budgetRounding: "ceil-per-attempt",
+      price: {
+        project,
+        organization,
+        model,
+        validFrom,
+        expiresAt,
+        version: "ocr",
+        approvedBy: "ops",
+        termsId: "multimodal",
+        tier: "default",
+        billing: "flat-multimodal",
+        currency: "USD",
+        inputMicrosPerMillion: 750000,
+        cachedMicrosPerMillion: 75000,
+        outputMicrosPerMillion: 4500000,
+      },
+    });
+    const limits = {
+      scope: ocr.scope,
+      period: "p",
+      maxRequests: 1,
+      maxMicros: ocr.maximumMicros(100),
+    };
+    await createProviderBudget(client, "billing_spend").configure(limits);
+    const extractor = createManagedRAGPDFExtractor({
+      gateway: ocr,
+      async authorize() {
+        return {
+          ...limits,
+          runId: "pdf",
+          authorizationId: "pdf-grant",
+          expiresAt,
+          maxOutputTokens: 100,
+        };
+      },
+    });
+    expect(
+      (await extractor.extract({ data, contentType: "application/pdf" })).text,
+    ).toBe("verified");
+    expect((await ocr.resume({ data })).text).toBe("verified");
+    expect(calls).toBe(4);
+    expect(
+      (
+        await db.query(
+          "select status from billing_spend.attempts where kind='extraction'",
+        )
+      ).rows,
+    ).toEqual([{ status: "fulfilled" }]);
   } finally {
     await db.close();
   }

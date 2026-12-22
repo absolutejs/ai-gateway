@@ -112,3 +112,26 @@ const ranked = await gateway.run(grant, ({ provider }) =>
 The standalone callback also exposes rerank(input). Use RAG 0.34 for the managed retrieval integration. Supply previously retrieved candidates and keep embedding or other paid work in separate authorized runs. The gateway sends only the query and selected chunk texts, disables truncation and binds the ordered IDs and score threshold locally. Select up to maxCandidates (1 through 1,000). Empty sets make no request. For N submitted documents, gateway.maximumMicros(N) reserves the lesser of 16,000 × N and 600,000 tokens at the approved rate. The provider enforces token lengths, including the 4,000-token query limit. Reducing topK alone does not reduce spend. Pre-chunk long documents.
 
 Direct evidence requires a trusted database and trusted HTTPS. There is no independent provider lookup. A receipt binds the attempt, exact request digest, digest of the parsed response, usage and cost. It stores neither raw text nor scores. When no provider ID is supplied, identity is local and the receipt uses the attempt ID. Provider IDs must be unique when present. A malformed response, lost reply or conflicting identity fences spending for review. Stop the old worker before using recover(permit) with the original configuration. Recovery rechecks a saved receipt only. Never replay a lost request or infer zero spend.
+
+## Managed PDF recognition
+
+In 0.4, apply `gatewaySchemaSql()` again before enabling OCR. This adds page claims and preserves existing calls. Install Poppler and util-linux on Linux. Run an offline PDF fixture in the worker image. Use a stable tenant ID from the authenticated host and one gateway per mode. Set explicit positive limits up to 1,000 pages, 16 MiB file and 16 MiB aggregate UTF-8 output. Keep worker concurrency low and use OS resource limits.
+
+```ts
+const gateway = createOCRGateway({
+  ...account, client, tenant, mode: "page",
+  storage: "accept-openai-retention", zeroDataRetention: false,
+  budgetRounding: "ceil-per-attempt",
+  price: approvedMultimodalPrice,
+  maxPages: 25, maxFileBytes: 8_388_608, maxOutputBytes: 1_048_576,
+  outputs: protectedStore
+})
+const result = await gateway.extract(grant, { data })
+const restored = await gateway.resume({ data })
+```
+
+Use an independently approved price version with `billing: "flat-multimodal"` covering all text, image and PDF inputs at the approved flat rates. The pinned model, output cap, rounding and other price fields follow the text route. Reserve the full context input ceiling plus the granted output cap for each attempt. Configure the Billing period under `ocrBudgetScope(tenant, mode)` and match grant.scope. Approve a specific file and mode server-side. Page mode preserves native text and appends recognition of pages flagged by the renderer, so mixed pages can repeat text. Whole-PDF mode sends the original once under its own budget, including hidden content and metadata. [PDF input](https://developers.openai.com/api/docs/guides/file-inputs) can include embedded text and page images. [Stored Responses retention](https://developers.openai.com/api/docs/guides/your-data) requires explicit approval for these data. Zero-retention deployments are blocked.
+
+Provide durable, access-controlled, encrypted storage with idempotent asynchronous save(key, text) and load(key) returning text or null. Use tenant isolation, bounded reads, retention and deletion controls. Gateway persists digests and spend evidence without PDF bytes or transcription. A verified lookup must settle before delivery. A failed protected save is recoverable by resume while the [stored response](https://developers.openai.com/api/reference/resources/responses/methods/retrieve) remains available under the original price configuration. Cached text must match the ledger digest. Resume can read and repair protected storage but cannot submit a paid request.
+
+After interruption, fence the old worker. Inspect Billing attempts and run status. Use gateway.recover(permit) for independent evidence and Billing reviewSpendRun for unresolved reservations. Never infer rejection from a timeout. If the response ID is lost, reconcile against authoritative external records. For an unusable, expired or truncated result, an authorized operator may call gateway.release(attemptId, {operator, reason}) after settlement or review. This retains the old receipt and retires its claim. Supply a new run and authorization to extract remaining pages. Do not release claims while workers are active. Hosts enforce operator authorization. Do not put document contents in review reasons.

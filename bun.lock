@@ -12,9 +12,11 @@
       "devDependencies": {
         "@absolutejs/ai": "0.13.0",
         "@absolutejs/changelog": "0.10.3",
+        "@absolutejs/documents": "0.2.0",
         "@absolutejs/rag": "0.34.0",
         "@electric-sql/pglite": "^0.3.14",
         "@types/bun": "1.4.2",
+        "pdf-lib": "1.17.1",
         "postgres": "3.4.9",
         "prettier": "3.9.6",
         "typescript": "5.9.3",
@@ -28,7 +30,7 @@
 
     "@absolutejs/changelog": ["@absolutejs/changelog@0.10.3", "", { "dependencies": { "typescript": "^5.8.3" }, "bin": { "absolute-changelog": "dist/cli.js" } }, "sha512-gmDppNrcxGyyymcGBQ4odDmL3vYxGTlRposTprIe4T8fjJ+PHL6YGr0USeB21wdrYPCReC+DC2RfQU/eb2QMmQ=="],
 
-    "@absolutejs/documents": ["@absolutejs/documents@0.1.5", "", { "dependencies": { "pdf-lib": "1.17.1", "pdfjs-dist": "6.3.289", "zod": "^4.0.0" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-Tird/Qyttn5ygRAL6ZbUxDZAbkau0fEfY/Yajg/SQ1/cIEFEBgsCWqZXoCNGdXqvWfevDlFUXqTQH6+nolpojQ=="],
+    "@absolutejs/documents": ["@absolutejs/documents@0.2.0", "", { "dependencies": { "pdf-lib": "1.17.1", "pdfjs-dist": "6.3.289", "zod": "^4.0.0" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-rVBCt57BqWH6TH/v3Zlt2U1pAgLIfVcsDxz4Njy/Zh629FGURWgkUZsC7neBw7/15VdwBuROJROI7ZzltEW6jQ=="],
 
     "@absolutejs/egress": ["@absolutejs/egress@0.4.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-hGeC7hJs7PNCUf3QIZo4vEi8TaTIgUWMJSiOqJOsoy1UC5zCQeZXCPJ0pqTARuWMwHYMX3e24xJBVbEwWouFbQ=="],
 
@@ -195,6 +197,8 @@
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+
+    "@absolutejs/rag/@absolutejs/documents": ["@absolutejs/documents@0.1.5", "", { "dependencies": { "pdf-lib": "1.17.1", "pdfjs-dist": "6.3.289", "zod": "^4.0.0" }, "peerDependencies": { "@absolutejs/health": ">=0.6.0 <0.8.0" }, "optionalPeers": ["@absolutejs/health"] }, "sha512-Tird/Qyttn5ygRAL6ZbUxDZAbkau0fEfY/Yajg/SQ1/cIEFEBgsCWqZXoCNGdXqvWfevDlFUXqTQH6+nolpojQ=="],
 
     "@absolutejs/rag/@absolutejs/search": ["@absolutejs/search@0.6.0", "", { "dependencies": { "@absolutejs/egress": "^0.4.0", "@absolutejs/manifest": "^0.10.0", "linkedom": "0.18.13", "typebox": "^1.4.8" }, "peerDependencies": { "playwright-core": "^1.60.0" }, "optionalPeers": ["playwright-core"] }, "sha512-lkYRYsWiTLUBlUDDfhvPO20EBu/Ijc6MX6+mt7wPXXWOp8pRIHLVe80TqVKD0CQypGO4AmWDdX9Jabhx4HtU5A=="],
 

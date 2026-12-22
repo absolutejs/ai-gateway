@@ -106,7 +106,11 @@ const options = (): GatewayOptions => ({
 function fixture(o = options()) {
   const responses = new Map<string, any>();
   const f = { posts: 0, gets: 0, lost: false, bad: (r: any) => r };
-  const gateway = buildGateway(o, async (path, headers, body) => {
+  const send: import("../src/transport").Transport = async (
+    path,
+    headers,
+    body,
+  ) => {
     expect(headers.Authorization).toBe("Bearer secret");
     if (body) {
       f.posts++;
@@ -143,8 +147,8 @@ function fixture(o = options()) {
     }
     f.gets++;
     return f.bad(structuredClone(responses.get(path)));
-  });
-  return { gateway, f };
+  };
+  return { gateway: buildGateway(o, send), f, send };
 }
 const input = { input: "private message", maxOutputTokens: 32 };
 test("exact price, cached input, reasoning and verified output", async () => {
@@ -793,4 +797,153 @@ test("record unexpected overrun without releasing ranks", async () => {
     gateway.run(g, ({ rerank }) => rerank(rankingInput())),
   ).rejects.toThrow();
   expect(Number((await rankRow(g.runId)).actual)).toBe(1650);
+});
+
+import { buildOCRGateway } from "../src/ocr";
+import { PDFDocument } from "pdf-lib";
+async function ocr(mode: "page" | "whole-pdf" = "page") {
+  const { send, f } = fixture();
+  const store = new Map<string, string>();
+  const doc = await PDFDocument.create();
+  doc
+    .addPage([100, 100])
+    .drawRectangle({ x: 10, y: 10, width: 40, height: 40 });
+  const input = { data: await doc.save() };
+  const config = {
+    ...options(),
+    mode,
+    tenant: crypto.randomUUID(),
+    price: {
+      ...options().price,
+      version: "ocr1",
+      billing: "flat-multimodal" as const,
+    },
+    maxPages: 2,
+    maxFileBytes: 100000,
+    maxOutputBytes: 100000,
+    outputs: {
+      async load(key: string) {
+        return store.get(key) ?? null;
+      },
+      async save(key: string, text: string) {
+        store.set(key, text);
+      },
+    },
+  };
+  const requests: any[] = [];
+  const make = () =>
+    buildOCRGateway(config, async (...args) => {
+      if (args[2]) requests.push(JSON.parse(args[2]));
+      return send(...args);
+    });
+  const gateway = make();
+  const auth = () => ({ ...grant(), scope: gateway.scope });
+  await createProviderBudget(client, "billing_spend").configure({
+    scope: gateway.scope,
+    period: "p",
+    maxMicros: 5000000,
+    maxRequests: 10,
+  });
+  return { make, gateway, config, store, f, input, auth, requests };
+}
+test("page claim survives concurrent workers and a protected-store outage", async () => {
+  const { gateway, make, config, store, f, input, auth, requests } =
+    await ocr();
+  const save = config.outputs.save;
+  config.outputs.save = async () => {
+    throw Error("private");
+  };
+  const result = await Promise.allSettled([
+    gateway.extract(auth(), input),
+    make().extract(auth(), input),
+  ]);
+  expect(result.every((r) => r.status === "rejected")).toBe(true);
+  expect(f.posts).toBe(1);
+  expect(
+    requests[0].input[0].content[1].image_url.startsWith(
+      "data:image/png;base64,",
+    ),
+  ).toBe(true);
+  config.outputs.save = save;
+  expect((await make().resume(input)).text).toBe("verified");
+  expect(f.gets).toBe(2);
+  expect((await make().extract(auth(), input)).text).toBe("verified");
+  expect(f.gets).toBe(2);
+  store.set([...store.keys()][0]!, "tampered");
+  await expect(make().resume(input)).rejects.toThrow();
+  expect(f.posts).toBe(1);
+});
+test("whole PDF uses its own scope, never replays a lost submission", async () => {
+  const { gateway, make, f, input, auth, requests } = await ocr("whole-pdf");
+  await expect(gateway.extract(grant(), input)).rejects.toThrow();
+  expect(f.posts).toBe(0);
+  f.lost = true;
+  await expect(gateway.extract(auth(), input)).rejects.toThrow();
+  f.lost = false;
+  await expect(make().extract(auth(), input)).rejects.toThrow();
+  expect(
+    requests[0].input[0].content[1].file_data.startsWith(
+      "data:application/pdf;base64,",
+    ),
+  ).toBe(true);
+  expect(f.posts).toBe(1);
+});
+test("truncated results cannot be resumed or replaced without reviewed release", async () => {
+  const { gateway, f, input, auth, requests } = await ocr("whole-pdf");
+  f.bad = (r) => ({
+    ...r,
+    status: "incomplete",
+    incomplete_details: { reason: "max_output_tokens" },
+  });
+  await expect(gateway.extract(auth(), input)).rejects.toThrow();
+  await expect(gateway.resume(input)).rejects.toThrow();
+  expect(f.posts).toBe(1);
+  await gateway.release(requests[0].metadata.attempt, {
+    operator: "ops",
+    reason: "confirmed truncation",
+  });
+  f.bad = (r) => r;
+  expect((await gateway.extract(auth(), input)).text).toBe("verified");
+  expect(f.posts).toBe(2);
+});
+test("stored OCR lookup can recover a held attempt with no second POST", async () => {
+  const { gateway, f, input, auth } = await ocr("whole-pdf");
+  const g = auth();
+  f.bad = () => {
+    throw Error("temporary lookup failure");
+  };
+  await expect(gateway.extract(g, input)).rejects.toThrow();
+  const [row] = (
+    await client.query(
+      "SELECT permit,status FROM billing_spend.attempts WHERE run_id=$1",
+      [g.runId],
+    )
+  ).rows;
+  expect(row?.status).toBe("unknown");
+  const permit = row!.permit as SpendPermit;
+  await expect(
+    gateway.release(permit.id, { operator: "ops", reason: "not settled" }),
+  ).rejects.toThrow();
+  f.bad = (r) => r;
+  const evidence = await gateway.recover(permit);
+  await expect(gateway.resume(input)).rejects.toThrow();
+  await reviewSpendRun(
+    client,
+    g.runId,
+    { actor: "ops", reason: "verified", evidence: "lookup" },
+    [evidence],
+  );
+  expect((await gateway.resume(input)).text).toBe("verified");
+  expect(f.posts).toBe(1);
+});
+test("native and white pages stay local and page limits apply before sending", async () => {
+  const { gateway, f, auth, make, config } = await ocr();
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("native");
+  pdf.addPage();
+  const data = await pdf.save();
+  expect((await gateway.extract(auth(), { data })).text).toBe("native");
+  config.maxPages = 1;
+  await expect(make().extract(auth(), { data })).rejects.toThrow();
+  expect(f.posts).toBe(0);
 });

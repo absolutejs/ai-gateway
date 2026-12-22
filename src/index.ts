@@ -23,3 +23,9 @@ export type {
 } from "./rerank";
 export const createRerankGateway = (options: RerankOptions) =>
   buildRerankGateway(options, send);
+import { buildOCRGateway, type OCROptions } from "./ocr";
+export { ocrBudgetScope } from "./ocr";
+export type { OCRInput, OCROptions } from "./ocr";
+export type { OCRPrice } from "./core";
+export const createOCRGateway = (options: OCROptions) =>
+  buildOCRGateway(options, send);
