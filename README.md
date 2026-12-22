@@ -174,3 +174,36 @@ Reapply gatewaySchemaSql before enabling workers. Keep provider credentials and 
 4. Call enqueue with the MediaGrant from your authorization service. Both jobId and authorizationId are single use per tenant. Client disconnects do not cancel jobs. In a supervised worker poll pending() and call tick(jobId) with bounded concurrency and backoff. Each tick advances one stage. Surface review jobs through inspect(jobId) and monitor billing_spend.gateway_media for stalled or reviewed jobs. Avoid logging grants or private media.
 5. Adapter lookup must independently verify the original ticket, input, account and model. Return running or a terminal status with verified actualMicros, a stable evidence reference and the SHA-256 outputHash for success. Explicit cancel(jobId) records intent. Cancellation must be idempotent and lookup must still report any charge. Missing or mismatched evidence retains the reservation. A crash during submission without a saved ticket holds it until the deadline, then requires review.
 6. After settlement, download only the authenticated output for the ticket, enforcing the byte limit while streaming (8 MiB image, 32 MiB video). Store and read back using the supplied opaque key. Grant access to inspect(jobId).outputKey only after host authentication and authorization. A storage failure leaves the job settled. Retry retrieval with tick. To retire an irrecoverable result use resolve(jobId, actualMicros, { actor, reason, evidence }) with the unchanged verified charge. For uncertain spend use the same operator-only method after external reconciliation. Further generation always needs a new job and authorization.
+
+## Replicate fixed-output workers in 0.7
+
+Reapply `gatewaySchemaSql()` before starting workers. Use only with binding operator-approved account terms covering the entire cost of one output, including all fees, with no possible additional charge for the request. A public price page or an estimated duration is insufficient. Keep other models on deny. The model is pinned by official API name. Replicate controls the underlying model revision.
+
+The adapter accepts a single text prompt. Image requests use `black-forest-labs/flux-1.1-pro` with PNG output. Video requests use `minimax/video-01-director` with MP4 delivery. Set separate account approvals, encryption keys and budgets. Keep operator credentials and the approval API on the server. Never let an untrusted caller supply terms, actor, account, period, grant, job ownership or tenant.
+
+```ts
+import { createReplicateMediaGateway, mediaBudgetScope } from "@absolutejs/ai-gateway"
+import { createProviderBudget } from "@absolutejs/billing/provider-budget"
+
+// terms, limits and actor come from the authenticated host.
+const jobs = createReplicateMediaGateway({
+  client, tenant, apiToken, terms, blob, encryptionKey
+})
+const kind = terms.model === "black-forest-labs/flux-1.1-pro" ? "image" : "video"
+await createProviderBudget(client, "billing_spend").configure({
+  scope: mediaBudgetScope(tenant, kind), period, maxMicros, maxRequests
+})
+const grant = await jobs.approve({
+  jobId, authorizationId, period, actor, prompt, deadline
+})
+await jobs.enqueue(grant)
+// In a separately supervised process with the same configuration
+await jobs.runWorker({ signal: shutdownSignal, intervalMs: 2000, onError: alertOperator })
+```
+
+- Populate ReplicateTerms with account username, accountType (user or organization), model, contractId, approvedBy, UTC millisecond validFrom and expiresAt, USD currency, billing set to `binding-single-output-all-inclusive` and the contract's exact positive integer fixedMicros. Use a deadline more than six seconds ahead, within the next day and the terms. Revise the contract ID on changes. Continue running each prior worker configuration until it drains. The local deadline governs dispatch and cancellation requests. The provider receives a relative Cancel-After timeout. Neither timeout establishes zero cost.
+- Supply a private @absolutejs/blob store with bounded put and getStream operations and a stable secret 32-byte key from a key manager. Configure storage retention and backups, preserve keys through retrieval, and limit database, worker and storage access. Prompts and files use AES-256-GCM with tenant and route separation. PostgreSQL carries approvals, identifiers, terms and digests. The provider receives plaintext. Never store credentials in terms or logs.
+- One worker processes jobs serially. Allow it to finish an active tick on shutdown. Alert on worker failures, review and retrieval errors. Inspect pending work on restart. Use job-level authorization before cancel, inspect, readOutput or operator-only resolve. A canceled prediction or missing evidence requires reconciliation. An interrupted submission without a durable provider ID is never sent again.
+- The charge is a calculation under the binding contract after a separate authenticated prediction lookup verifies the exact model, prompt, options, ID and single output reference. It is not an invoice returned by Replicate. A completed charge survives file expiry. Downloads verify the reference again, enforce HTTPS delivery origins and byte limits, then check the encrypted file by digest. After storage use `await jobs.readOutput(jobId)`. Treat bytes as untrusted media. If retrieval becomes impossible, resolve with the unchanged charge and audited evidence. Replacement requires a new job ID and fresh approval.
+
+See [Replicate API](https://replicate.com/docs/reference/http/), [billing](https://replicate.com/docs/topics/billing) and [retention](https://replicate.com/docs/topics/predictions/data-retention).

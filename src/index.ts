@@ -42,4 +42,21 @@ export type {
 export { transcriptionBudgetScope } from "./transcription";
 export const createTranscriptionGateway = (options: TranscriptionOptions) =>
   buildTranscriptionGateway(options, send);
-export * from "./media";
+export {
+  createMediaGateway,
+  mediaBudgetScope,
+  mediaInputKey,
+  type MediaGrant,
+  type MediaOptions,
+} from "./media";
+import { buildReplicateMediaGateway, type ReplicateOptions } from "./replicate";
+import { replicateTransport } from "./replicateTransport";
+export type { MediaBlobStore } from "./mediaStorage";
+export type {
+  ReplicateOptions,
+  ReplicateTerms,
+  MediaApproval,
+  MediaWorkerOptions,
+} from "./replicate";
+export const createReplicateMediaGateway = (options: ReplicateOptions) =>
+  buildReplicateMediaGateway(options, replicateTransport);

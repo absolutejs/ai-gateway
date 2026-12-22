@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Authorize and supervise fixed-output Replicate jobs with independently verified contract charges and encrypted Blob storage",
+					"symbols": [
+						"createReplicateMediaGateway"
+					]
+				}
+			],
+			"date": "2026-12-22",
+			"version": "0.7.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Handle concurrent retries across job and authorization constraints while rejecting mismatched grants",
 					"symbols": [

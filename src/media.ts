@@ -29,6 +29,7 @@ type Final = Ticket & {
   actualMicros: number;
   evidence: string;
   outputHash?: string;
+  outputReference?: string;
 };
 type Lookup = Final | (Ticket & { status: "running" });
 export type MediaOptions = {
@@ -119,6 +120,20 @@ export function createMediaGateway({
   adapter,
   storage,
 }: MediaOptions) {
+  return buildMediaGateway({
+    client,
+    tenant,
+    account,
+    kind,
+    route,
+    adapter,
+    storage,
+  });
+}
+export function buildMediaGateway(
+  { client, tenant, account, kind, route, adapter, storage }: MediaOptions,
+  deferred = false,
+) {
   const scope = mediaBudgetScope(tenant, kind);
   guard(
     id(account) &&
@@ -284,6 +299,20 @@ export function createMediaGateway({
         await save(sql, j);
         return { j, start: j.state === "submitting", cancel };
       }
+      if (deferred && j.state === "submitting") {
+        // A worker may have saved the provider ticket before committing this job transition.
+        const recovered = (
+          await sql.query(
+            "SELECT provider FROM billing_spend.gateway_media_approvals WHERE approval=$1 AND provider IS NOT NULL",
+            [digest([tenant, j.request.authorizationId])],
+          )
+        ).rows[0];
+        if (recovered && id(recovered.provider)) {
+          j.state = "running";
+          j.providerId = String(recovered.provider);
+          await save(sql, j);
+        }
+      }
       if (j.state === "submitting" && expired) {
         await b.settle(budget(j.request), "unknown", null);
         j.state = "review";
@@ -366,15 +395,25 @@ export function createMediaGateway({
             ["failed", "canceled", "succeeded"].includes(found.status) &&
             id(found.evidence),
         );
-        const { status, actualMicros, evidence, outputHash } = found;
+        const { status, actualMicros, evidence, outputHash, outputReference } =
+          found;
         count(actualMicros);
-        if (status === "succeeded") guard(outputHash && hash(outputHash));
+        if (status === "succeeded")
+          guard(
+            deferred
+              ? outputReference && hash(outputReference)
+              : outputHash && hash(outputHash),
+          );
         receipt = {
           ...ticket,
           status,
           actualMicros,
           evidence,
-          ...(status === "succeeded" ? { outputHash } : {}),
+          ...(status === "succeeded"
+            ? deferred
+              ? { outputReference }
+              : { outputHash }
+            : {}),
         };
       } catch {
         return update("running", async (job, b) => {
@@ -388,17 +427,45 @@ export function createMediaGateway({
         job.state = receipt.status === "succeeded" ? "settled" : "resolved";
       });
     }
-    const h = j.receipt?.outputHash;
-    guard(h);
     const max = kind === "image" ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
-    const data = check(
-      await bounded((s) => adapter.download({ ...r }, { ...ticket }, s)),
-      h,
-      max,
+    if (deferred && j.receipt?.outputHash) {
+      try {
+        check(
+          await bounded((s) => storage.load(output(r), max, s)),
+          j.receipt.outputHash,
+          max,
+        );
+        return update("settled", async (job) => {
+          job.state = "stored";
+        });
+      } catch {
+        /* Retry only the exact provider file. */
+      }
+    }
+    const bytes = await bounded((s) =>
+      adapter.download({ ...r }, { ...ticket }, s),
     );
+    guard(bytes instanceof Uint8Array && bytes.length <= max);
+    const h = deferred
+      ? createHash("sha256").update(bytes).digest("hex")
+      : j.receipt?.outputHash;
+    guard(h);
+    const data = check(bytes, h, max);
+    if (deferred) {
+      const state = await update("settled", async (job) => {
+        guard(
+          job.receipt &&
+            (!job.receipt.outputHash || job.receipt.outputHash === h),
+        );
+        job.receipt.outputHash = h;
+      });
+      if (state !== "settled") return state;
+    }
     await bounded((s) => storage.save(output(r), data, s));
     check(await bounded((s) => storage.load(output(r), max, s)), h, max);
     return update("settled", async (job) => {
+      guard(job.receipt);
+      job.receipt.outputHash = h;
       job.state = "stored";
     });
   }

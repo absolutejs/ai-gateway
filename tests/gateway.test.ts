@@ -1272,3 +1272,224 @@ test("media claims survive restart and race, verified charges survive lost outpu
     ).rows.map((r) => Number(r.n)),
   ).toEqual([32]);
 });
+
+import {
+  buildReplicateMediaGateway,
+  type ReplicateOptions,
+} from "../src/replicate";
+import type { ReplicateTransport } from "../src/replicateTransport";
+
+for (const kind of ["image", "video"] as const)
+  test(
+    "fixed Replicate " +
+      kind +
+      " checks approvals, retrieves independently and fences lost output",
+    async () => {
+      const tenant = "fixed" + kind,
+        period = "fixed",
+        scope = mediaBudgetScope(tenant, kind);
+      const model =
+        kind === "image"
+          ? "black-forest-labs/flux-1.1-pro"
+          : "minimax/video-01-director";
+      const files = new Map<string, Buffer>();
+      const options: ReplicateOptions = {
+        tenant,
+        client,
+        apiToken: "fixture",
+        encryptionKey: Buffer.alloc(32, 7),
+        blob: {
+          async put(k, b) {
+            files.set(k, Buffer.from(b));
+          },
+          async getStream(k) {
+            const b = files.get(k);
+            return b
+              ? new ReadableStream({
+                  start(c) {
+                    c.enqueue(b);
+                    c.close();
+                  },
+                })
+              : null;
+          },
+        },
+        terms: {
+          account: "fixture",
+          accountType: "organization",
+          approvedBy: "operator",
+          validFrom: 1,
+          expiresAt: Date.now() + 3600000,
+          contractId: "contract",
+          billing: "binding-single-output-all-inclusive",
+          currency: "USD",
+          model,
+          fixedMicros: 15,
+        },
+      };
+      await createProviderBudget(client, "billing_spend").configure({
+        scope,
+        period,
+        maxRequests: 50,
+        maxMicros: 5000,
+      });
+      const bytes =
+        kind === "image"
+          ? Buffer.from("89504e470d0a1a0a", "hex")
+          : Buffer.from("1234ftypvideo");
+      const prompt = "private prompt";
+      const input =
+        kind === "image" ? { prompt, output_format: "png" } : { prompt };
+      let requests = 0,
+        mode = "normal",
+        downloads = 0,
+        lookups = 0;
+      const encode = (x: unknown) => Buffer.from(JSON.stringify(x));
+      const send: ReplicateTransport = async (url, signal, o) => {
+        signal.throwIfAborted();
+        if (o.kind) {
+          downloads++;
+          expect(o.token).toBeUndefined();
+          expect(url.hostname).toBe("replicate.delivery");
+          if (mode === "expired") throw Error("unavailable");
+          return bytes;
+        }
+        expect(o.token).toBe("fixture");
+        expect(url.hostname).toBe("api.replicate.com");
+        if (url.pathname === "/v1/account")
+          return encode({
+            username: mode === "account" ? "wrong" : "fixture",
+            type: "organization",
+          });
+        if (url.pathname.endsWith("/cancel")) return encode({});
+        if (o.body) {
+          requests++;
+          expect(url.pathname).toBe("/v1/models/" + model + "/predictions");
+          expect(JSON.parse(o.body)).toEqual({ input });
+          expect(o.seconds).toBeGreaterThanOrEqual(5);
+          if (mode === "lost") throw Error(prompt);
+          return encode({
+            id: kind + requests,
+            model,
+            status: "succeeded",
+            output: "https://untrusted.invalid",
+          });
+        }
+        lookups++;
+        if (mode === "offline") throw Error();
+        return encode({
+          id: kind + requests,
+          model,
+          input: mode === "changed" ? { prompt: "wrong" } : input,
+          status: mode === "cancel" ? "canceled" : "succeeded",
+          output: "https://replicate.delivery/file",
+        });
+      };
+      const build = () => buildReplicateMediaGateway(options, send);
+      const g = build();
+      const grant = (jobId: string) => ({
+        jobId,
+        actor: "operator",
+        period,
+        authorizationId: jobId,
+        prompt,
+        deadline: Date.now() + 60000,
+      });
+      expect(() =>
+        buildReplicateMediaGateway(
+          {
+            ...options,
+            terms: { ...options.terms, billing: "estimate" as never },
+          },
+          send,
+        ),
+      ).toThrow();
+      const first = grant("job");
+      const a = await g.approve(first);
+      const extra = { ...first, url: "https://example.invalid" };
+      await expect(g.approve(extra)).rejects.toThrow();
+      await expect(
+        g.approve({ ...first, prompt: "changed" }),
+      ).rejects.toThrow();
+      await expect(g.enqueue({ ...a, maximumMicros: 30 })).rejects.toThrow();
+      await expect(
+        g.enqueue({ ...a, authorizationId: "fake" }),
+      ).rejects.toThrow();
+      expect([...files.values()].some((b) => b.includes(prompt))).toBe(false);
+      await g.enqueue(a);
+      await Promise.all([g.tick("job"), build().tick("job")]);
+      expect(requests).toBe(1);
+      if ((await g.inspect("job")).state === "running") await g.tick("job");
+      expect(lookups).toBeGreaterThan(0);
+      expect(downloads).toBe(0);
+      expect(await build().tick("job")).toBe("stored");
+      expect(await g.readOutput("job")).toEqual(bytes);
+      const output = [...files.keys()].find(
+        (k) => files.get(k)?.length === bytes.length + 28,
+      )!;
+      files.get(output)!.fill(0);
+      await expect(g.readOutput("job")).rejects.toThrow();
+      mode = "expired";
+      await g.enqueue(await g.approve(grant(mode)));
+      await g.tick(mode);
+      expect(await g.tick(mode)).toBe("settled");
+      await expect(g.tick(mode)).rejects.toThrow();
+      expect((await g.inspect(mode)).receipt?.actualMicros).toBe(15);
+      const audit = { actor: "ops", reason: "expired", evidence: "contract" };
+      await expect(g.resolve(mode, 0, audit)).rejects.toThrow();
+      await g.resolve(mode, 15, audit);
+      expect(requests).toBe(2);
+      for (const name of ["account", "lost", "changed", "cancel"]) {
+        mode = name;
+        await g.enqueue(await g.approve(grant(name)));
+        await g.tick(name);
+        if (name === "cancel") await g.cancel(name);
+        expect(await build().tick(name)).toBe("review");
+      }
+      expect(requests).toBe(5);
+      mode = "normal";
+      const recover = await g.approve(grant("recover"));
+      await g.enqueue(recover);
+      await g.tick("recover");
+      await client.query(
+        "UPDATE billing_spend.gateway_media SET provider=NULL,data=jsonb_set(data-'providerId','{state}','\"submitting\"') WHERE data->'request'->>'tenant'=$1 AND data->'request'->>'jobId'='recover'",
+        [tenant],
+      );
+      let transactions = 0;
+      const crash: typeof client = {
+        query: client.query.bind(client),
+        transaction: (fn) => {
+          if (++transactions === 2) throw Error("simulated stop after receipt");
+          return client.transaction(fn);
+        },
+      };
+      const interrupted = buildReplicateMediaGateway(
+        { ...options, client: crash },
+        send,
+      );
+      await expect(interrupted.tick("recover")).rejects.toThrow(
+        "simulated stop",
+      );
+      expect((await g.inspect("recover")).state).toBe("running");
+      mode = "offline";
+      expect(await build().tick("recover")).toBe("settled");
+      await g.resolve("recover", 15, audit);
+      expect(requests).toBe(6);
+      mode = "normal";
+      const bad = await g.approve(grant("worker"));
+      await g.enqueue(bad);
+      mode = "lost";
+      const stop = new AbortController(),
+        events: string[] = [];
+      await g.runWorker({
+        signal: stop.signal,
+        intervalMs: 250,
+        onError: (e) => {
+          events.push(e.reason);
+          stop.abort();
+        },
+      });
+      expect(events).toContain("review");
+    },
+    30000,
+  );

@@ -59,6 +59,9 @@ export function gatewaySchemaSql() {
   return (
     spendSchemaSql() +
     `
+CREATE TABLE IF NOT EXISTS billing_spend.gateway_media_approvals(
+ approval text PRIMARY KEY, job text UNIQUE NOT NULL, binding text NOT NULL, actor text NOT NULL, terms jsonb NOT NULL,
+ approved_at timestamptz NOT NULL DEFAULT now(), dispatched_at timestamptz, provider text, receipt jsonb);
 CREATE TABLE IF NOT EXISTS billing_spend.gateway_media (k text PRIMARY KEY,owner text NOT NULL,grant_id text UNIQUE NOT NULL,provider text UNIQUE,data jsonb NOT NULL,cancel boolean NOT NULL DEFAULT false,touched timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS media_pending ON billing_spend.gateway_media(owner,touched,k) WHERE data->>'state' IN ('queued','submitting','running','settled');
 CREATE TABLE IF NOT EXISTS billing_spend.gateway_prices (

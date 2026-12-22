@@ -76,3 +76,53 @@ test("one fixed HTTPS dispatch with no redirect, retry, partial JSON or unbounde
       expect(calls[0]?.signal).toBeDefined();
     }
 });
+
+import { mediaTransport } from "../src/replicateTransport";
+test("media uses fixed origins, no redirected credentials or automatic replay, and bounded transfers", async () => {
+  const calls: RequestOptions[] = [];
+  const signal = AbortSignal.timeout(5000);
+  let status = 307;
+  const send = mediaTransport(((
+    url: URL,
+    opts: RequestOptions,
+    cb: (r: EventEmitter) => void,
+  ) => {
+    calls.push(opts);
+    return Object.assign(new EventEmitter(), {
+      end() {
+        const r = Object.assign(new EventEmitter(), {
+          destroy() {},
+          statusCode: status,
+          complete: true,
+          headers: { "content-type": "image/png", "content-length": "8388609" },
+        });
+        cb(r);
+      },
+    });
+  }) as unknown as typeof import("node:https").request);
+  const file = new URL("https://cdn.replicate.delivery/x");
+  for (const url of [
+    "http://replicate.delivery/a",
+    "https://replicate.delivery.example/x",
+    "https://user@replicate.delivery/x",
+  ])
+    await expect(
+      send(new URL(url), signal, { kind: "image" }),
+    ).rejects.toThrow();
+  await expect(
+    send(file, signal, { kind: "image", token: "fixture" }),
+  ).rejects.toThrow();
+  expect(calls.length).toBe(0);
+  await expect(
+    send(new URL("https://api.replicate.com/v1/predictions"), signal, {
+      token: "fixture",
+      body: "{}",
+      seconds: 10,
+    }),
+  ).rejects.toThrow();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.headers).toMatchObject({ "Cancel-After": "10s" });
+  status = 200;
+  await expect(send(file, signal, { kind: "image" })).rejects.toThrow();
+  expect(calls[1]?.headers).toEqual({});
+});
