@@ -1,9 +1,10 @@
+import { watched } from "./store";
 import { buildGateway, type GatewayOptions } from "./core";
 import { send } from "./transport";
 export { gatewaySchemaSql, model } from "./core";
 export type { GatewayOptions, RunGrant, Price, TextRequest } from "./core";
 export const createAIGateway = (options: GatewayOptions) =>
-  buildGateway(options, send);
+  buildGateway(watched(options), send);
 import { buildEmbeddingGateway, type EmbeddingOptions } from "./embedding";
 export type {
   EmbeddingGrant,
@@ -11,7 +12,7 @@ export type {
   EmbeddingPrice,
 } from "./embedding";
 export const createEmbeddingGateway = (options: EmbeddingOptions) =>
-  buildEmbeddingGateway(options, send);
+  buildEmbeddingGateway(watched(options), send);
 
 import { buildRerankGateway, type RerankOptions } from "./rerank";
 export type {
@@ -22,13 +23,13 @@ export type {
   RerankCandidate,
 } from "./rerank";
 export const createRerankGateway = (options: RerankOptions) =>
-  buildRerankGateway(options, send);
+  buildRerankGateway(watched(options), send);
 import { buildOCRGateway, type OCROptions } from "./ocr";
 export { ocrBudgetScope } from "./ocr";
 export type { OCRInput, OCROptions } from "./ocr";
 export type { OCRPrice } from "./core";
 export const createOCRGateway = (options: OCROptions) =>
-  buildOCRGateway(options, send);
+  buildOCRGateway(watched(options), send);
 import {
   buildTranscriptionGateway,
   type TranscriptionOptions,
@@ -41,7 +42,7 @@ export type {
 } from "./transcription";
 export { transcriptionBudgetScope } from "./transcription";
 export const createTranscriptionGateway = (options: TranscriptionOptions) =>
-  buildTranscriptionGateway(options, send);
+  buildTranscriptionGateway(watched(options), send);
 export {
   createMediaGateway,
   mediaBudgetScope,
@@ -59,4 +60,4 @@ export type {
   MediaWorkerOptions,
 } from "./replicate";
 export const createReplicateMediaGateway = (options: ReplicateOptions) =>
-  buildReplicateMediaGateway(options, replicateTransport);
+  buildReplicateMediaGateway(watched(options), replicateTransport);

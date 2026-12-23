@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/ai-gateway",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Budgeted OpenAI text, embeddings and Voyage reranking for Bun with PostgreSQL receipts and Billing reconciliation",
   "license": "BUSL-1.1",
   "absolutejs": {
@@ -26,6 +26,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./health": {
+      "types": "./dist/health.d.ts",
+      "import": "./dist/health.js"
+    },
     "./manifest.json": "./dist/manifest.json",
     "./manifest": {
       "types": "./dist/manifest.d.ts",
@@ -34,7 +38,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && bun build src/index.ts src/manifest.ts --outdir dist --target bun --external '@absolutejs/billing/*' --external @absolutejs/manifest --external typebox && absolute-manifest emit",
+    "build": "tsc -p tsconfig.build.json && bun build src/index.ts src/health.ts src/manifest.ts --outdir dist --target bun --external '@absolutejs/billing/*' --external @absolutejs/manifest --external typebox && absolute-manifest emit",
     "check:package": "tsc --noEmit && bun scripts/verifyAudio.mjs && bun test tests && absolute-manifest verify-package && absolute-changelog check",
     "test": "bun test tests",
     "prepublishOnly": "bun run check:package"
@@ -48,6 +52,7 @@
     "@absolutejs/ai": "0.13.0",
     "@absolutejs/changelog": "0.10.3",
     "@absolutejs/documents": "0.3.0",
+    "@absolutejs/health": "0.7.0",
     "@absolutejs/rag": "0.34.0",
     "@electric-sql/pglite": "^0.3.14",
     "@types/bun": "1.4.2",
@@ -55,5 +60,13 @@
     "postgres": "3.4.9",
     "prettier": "3.9.6",
     "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "@absolutejs/health": ">=0.6.0 <0.8.0"
+  },
+  "peerDependenciesMeta": {
+    "@absolutejs/health": {
+      "optional": true
+    }
   }
 }

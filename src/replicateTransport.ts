@@ -1,5 +1,13 @@
 import { request } from "node:https";
 import { guard } from "./core";
+import {
+  aiGatewayFailure,
+  aiGatewayFailureKind,
+  recordAIGatewayProblem,
+  recordAIGatewaySuccess,
+  type AIGatewayFailureKind,
+} from "./healthLog";
+import { statusKind } from "./transport";
 export type ReplicateTransport = (
   url: URL,
   signal: AbortSignal,
@@ -14,7 +22,32 @@ export const mediaTransport =
   (connect: typeof request): ReplicateTransport =>
   (url, signal, { token, body, seconds, kind }) =>
     new Promise((resolve, reject) => {
-      const fail = () => reject(Error("Unconfirmed media response"));
+      let settled = false;
+      const fail = (kind: AIGatewayFailureKind = "protocol") => {
+        if (settled) return;
+        settled = true;
+        // The caller giving up is not Replicate failing.
+        const cancelled =
+          signal.aborted &&
+          !(
+            signal.reason instanceof Error &&
+            signal.reason.name === "TimeoutError"
+          );
+        if (!cancelled)
+          recordAIGatewayProblem(
+            "provider",
+            "replicate",
+            signal.aborted ? "timeout" : kind,
+          );
+        reject(
+          aiGatewayFailure(
+            cancelled ? "error" : signal.aborted ? "timeout" : kind,
+            "Unconfirmed media response",
+          ),
+        );
+      };
+      const broken = (error: unknown) =>
+        fail(aiGatewayFailureKind(error) === "timeout" ? "timeout" : "down");
       const limit =
         kind === "video" ? 33554432 : kind === "image" ? 8388608 : 1048576;
       guard(
@@ -60,12 +93,18 @@ export const mediaTransport =
               : kind === "image"
                 ? "image/png"
                 : "application/json";
-          res.on("aborted", fail).on("error", fail);
+          res.on("aborted", () => fail("down")).on("error", broken);
+          const status = res.statusCode ?? 0;
+          if (!(
+            status === 200 ||
+            (!kind && body !== undefined && status === 201)
+          )) {
+            res.destroy();
+            // Replicate answers a spent prepaid balance with 402.
+            fail(status === 402 ? "quota" : statusKind(status));
+            return;
+          }
           if (
-            !(
-              res.statusCode === 200 ||
-              (!kind && body !== undefined && res.statusCode === 201)
-            ) ||
             res.headers["content-encoding"] ||
             res.headers["content-type"]?.split(";")[0] !== type ||
             Number(res.headers["content-length"]) > limit
@@ -84,12 +123,15 @@ export const mediaTransport =
             chunks.push(c);
           });
           res.on("end", () => {
-            if (!res.complete || !size || signal.aborted) return fail();
+            if (signal.aborted || !res.complete) return fail("down");
+            if (!size) return fail();
+            settled = true;
+            recordAIGatewaySuccess("provider", "replicate");
             resolve(Buffer.concat(chunks));
           });
         },
       );
-      req.on("error", fail);
+      req.on("error", broken);
       req.end(body);
     });
 

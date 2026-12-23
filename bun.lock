@@ -13,6 +13,7 @@
         "@absolutejs/ai": "0.13.0",
         "@absolutejs/changelog": "0.10.3",
         "@absolutejs/documents": "0.3.0",
+        "@absolutejs/health": "0.7.0",
         "@absolutejs/rag": "0.34.0",
         "@electric-sql/pglite": "^0.3.14",
         "@types/bun": "1.4.2",
@@ -21,6 +22,12 @@
         "prettier": "3.9.6",
         "typescript": "5.9.3",
       },
+      "peerDependencies": {
+        "@absolutejs/health": ">=0.6.0 <0.8.0",
+      },
+      "optionalPeers": [
+        "@absolutejs/health",
+      ],
     },
   },
   "packages": {
@@ -37,6 +44,8 @@
     "@absolutejs/email": ["@absolutejs/email@0.12.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "imapflow": "^1.4.1", "typebox": "^1.4.8" } }, "sha512-atcej//qo4y7BQ5RzNe6Doh3Nifg04JLP+MwbVK9LYTeVg03aVgJhhHpXYNNiWgEVZ/qOeBeRrjTodGxOaYyVw=="],
 
     "@absolutejs/handoff": ["@absolutejs/handoff@0.1.2", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" } }, "sha512-Gp6/JAqKQbKESDm/3QLDh9t7QPbllz7u/vgmXrIR3WrPFAlAGOyjOwFLtRlR2xpFiqYv9tODi1NcJENsFoWK1Q=="],
+
+    "@absolutejs/health": ["@absolutejs/health@0.7.0", "", { "dependencies": { "@absolutejs/manifest": "^0.10.0", "typebox": "^1.4.8" }, "peerDependencies": { "elysia": "^2.0.0-rc.0" }, "optionalPeers": ["elysia"] }, "sha512-YwVdvUzld3Yy/pSi0T82/iroqI4n+JIQMqy6LqGJSSyoXIvpJYO0WFZ+MJtJLRzfpLXwDmwi3Bcoh5gQLk7YnQ=="],
 
     "@absolutejs/linked-providers": ["@absolutejs/linked-providers@0.0.9", "", {}, "sha512-PKXpwc44oIiasCD8tb86Z8+gKZu8EUgkrVD9/FKmzyYYv6sXlUgfZLDV3gzvffkPLDpCeJcfPLIY6YkiHnnMAg=="],
 

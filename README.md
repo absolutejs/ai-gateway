@@ -207,3 +207,34 @@ await jobs.runWorker({ signal: shutdownSignal, intervalMs: 2000, onError: alertO
 - The charge is a calculation under the binding contract after a separate authenticated prediction lookup verifies the exact model, prompt, options, ID and single output reference. It is not an invoice returned by Replicate. A completed charge survives file expiry. Downloads verify the reference again, enforce HTTPS delivery origins and byte limits, then check the encrypted file by digest. After storage use `await jobs.readOutput(jobId)`. Treat bytes as untrusted media. If retrieval becomes impossible, resolve with the unchanged charge and audited evidence. Replacement requires a new job ID and fresh approval.
 
 See [Replicate API](https://replicate.com/docs/reference/http/), [billing](https://replicate.com/docs/topics/billing) and [retention](https://replicate.com/docs/topics/predictions/data-retention).
+
+## Health in 0.8
+
+`@absolutejs/ai-gateway/health` has checks for `@absolutejs/health`. Nothing
+to wire: every gateway records its providers' answers and its store's.
+
+```ts
+import { createHealthChecker } from "@absolutejs/health";
+import { createAIGatewayHealthChecks } from "@absolutejs/ai-gateway/health";
+
+const checker = createHealthChecker({ checks: createAIGatewayHealthChecks() });
+```
+
+A failed call still blocks its spend for review, and its error still says
+only that it failed, since a provider's answer may echo the request. The kind
+rides on the error as `aiGatewayFailure`, and the checks say why:
+
+- `ai_gateway_providers` judges OpenAI, Voyage and Replicate each by itself.
+  A refused key (401), a key without access (403), a missing model (404) or a
+  used-up quota (OpenAI's `insufficient_quota` 429, Replicate's 402) fails at
+  once. Rate limits, timeouts and outages warn, and fail after 3 in a row or
+  half of at least 5. A refused request (another 4xx) is about the request
+  and counts only when it keeps happening. The caller cancelling counts as
+  neither.
+- `ai_gateway_store` judges the PostgreSQL client behind spend receipts. A
+  refused login, a missing `billing_spend` table or a role without access
+  fails at once. The gateway's own refusals inside a transaction are policy,
+  not the store.
+
+Messages name providers, store operations and outcome kinds only: never a
+prompt, key or response.
