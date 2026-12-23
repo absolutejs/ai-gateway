@@ -4,6 +4,7 @@ import {
   type BudgetReview,
 } from "@absolutejs/billing/provider-budget";
 import { count, digest, guard, id, type GatewayOptions } from "./core";
+import { watchGatewayClient } from "./store";
 
 type Client = GatewayOptions["client"];
 type Kind = "image" | "video";
@@ -121,7 +122,7 @@ export function createMediaGateway({
   storage,
 }: MediaOptions) {
   return buildMediaGateway({
-    client,
+    client: watchGatewayClient(client),
     tenant,
     account,
     kind,
