@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "changed",
+					"summary": "Accept any Billing 0.28 release, so an app and its AI packages share one copy"
+				}
+			],
+			"date": "2026-12-27",
+			"version": "0.9.0"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "New @absolutejs/ai-gateway/health: ai_gateway_providers judges OpenAI, Voyage and Replicate each by itself; ai_gateway_store judges the PostgreSQL client behind spend receipts. Every gateway records both with nothing to wire. A failed call still blocks spend for review with the same generic error, now carrying its kind as aiGatewayFailure: a refused key, a key without access, a missing model and a used-up quota (OpenAI insufficient_quota, Replicate 402) fail at once; rate limits, timeouts and outages warn; other 4xx count only when they keep happening; a caller cancelling counts as neither. The gateway's own SpendBlocked refusals inside a transaction aren't counted against the store. @absolutejs/health is an optional peer.",
 					"symbols": [

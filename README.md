@@ -4,7 +4,7 @@ Run OpenAI text, [embeddings](#embeddings) or [Voyage reranking](#voyage-reranki
 
 ## Before deployment
 
-Install `@absolutejs/ai-gateway` and `@absolutejs/billing@0.27.0`. Use one Billing installation and a PostgreSQL primary. Apply `gatewaySchemaSql()` as a migration. It includes Billing's default schema. Configure the shared scope and period in an administrator path. The SQL client must expose query and transaction as in [the PostgreSQL test](tests/gateway.test.ts), commit before returning and bound query and connection timeouts.
+Install `@absolutejs/ai-gateway` and `@absolutejs/billing@0.28.0`. Use one Billing installation and a PostgreSQL primary. Apply `gatewaySchemaSql()` as a migration. It includes Billing's default schema. Configure the shared scope and period in an administrator path. The SQL client must expose query and transaction as in [the PostgreSQL test](tests/gateway.test.ts), commit before returning and bound query and connection timeouts.
 
 **Text privacy.** The text route requires stored responses. OpenAI documents [at least 30 days of application-state retention](https://developers.openai.com/api/docs/guides/your-data) for stored Responses. Use only an approved project with storage enabled. Do not enable this route under zero data retention. Request and response text stay out of gateway ledger rows. Restrict access to credentials, digests, receipt IDs and usage data.
 

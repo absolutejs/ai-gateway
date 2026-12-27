@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/ai-gateway",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Budgeted OpenAI text, embeddings and Voyage reranking for Bun with PostgreSQL receipts and Billing reconciliation",
   "license": "BUSL-1.1",
   "absolutejs": {
@@ -44,12 +44,12 @@
     "prepublishOnly": "bun run check:package"
   },
   "dependencies": {
-    "@absolutejs/billing": "0.27.0",
+    "@absolutejs/billing": "^0.28.0",
     "@absolutejs/manifest": "0.10.0",
     "typebox": "^1.4.8"
   },
   "devDependencies": {
-    "@absolutejs/ai": "0.13.0",
+    "@absolutejs/ai": "0.16.0",
     "@absolutejs/changelog": "0.10.3",
     "@absolutejs/documents": "0.3.0",
     "@absolutejs/health": "0.7.0",
