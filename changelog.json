@@ -5,6 +5,16 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Ship offline ai-gateway diagnostics through the ./diagnostics export for Doctor 0.147.0 and later."
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.9.1"
+		},
+		{
+			"changes": [
+				{
 					"kind": "changed",
 					"summary": "Accept any Billing 0.28 release, so an app and its AI packages share one copy"
 				}

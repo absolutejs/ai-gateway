@@ -1,10 +1,12 @@
 {
   "name": "@absolutejs/ai-gateway",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Budgeted OpenAI text, embeddings and Voyage reranking for Bun with PostgreSQL receipts and Billing reconciliation",
   "license": "BUSL-1.1",
   "absolutejs": {
-    "manifestContract": 2
+    "manifestContract": 2,
+    "doctorContract": 1,
+    "doctorHostChecks": true
   },
   "author": "Alex Kahn",
   "type": "module",
@@ -19,7 +21,8 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
-    "changelog.json"
+    "changelog.json",
+    "diagnostics.mjs"
   ],
   "exports": {
     ".": {
@@ -35,7 +38,8 @@
       "types": "./dist/manifest.d.ts",
       "import": "./dist/manifest.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./diagnostics": "./diagnostics.mjs"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && bun build src/index.ts src/health.ts src/manifest.ts --outdir dist --target bun --external '@absolutejs/billing/*' --external @absolutejs/manifest --external typebox && absolute-manifest emit",
